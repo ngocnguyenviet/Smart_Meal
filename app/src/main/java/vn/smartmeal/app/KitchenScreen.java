@@ -1,0 +1,326 @@
+package vn.smartmeal.app;
+
+import static vn.smartmeal.app.Ui.*;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import vn.smartmeal.app.MealPlanner.Day;
+import vn.smartmeal.app.MealPlanner.Meal;
+import vn.smartmeal.app.Recipes.Ingredient;
+
+/** Recipe servings and shopping selections are independent of the user's meal log. */
+final class KitchenScreen {
+    private final MainActivity host;
+    private final Ui ui;
+    private final Set<String> excluded = new HashSet<>();
+    private final Set<Integer> completed = new HashSet<>();
+    private int portions = 1;
+    private Meal recipeMeal;
+    private boolean dinner;
+    private boolean entireWeek;
+    private List<Ingredient> ingredients = new ArrayList<>();
+    private TextView buy;
+
+    KitchenScreen(MainActivity host, Ui ui) {
+        this.host = host;
+        this.ui = ui;
+    }
+
+    void openRecipe(Meal meal, boolean isDinner) {
+        recipeMeal = meal;
+        dinner = isDinner;
+        portions = 1;
+        excluded.clear();
+        completed.clear();
+    }
+
+    void openList() {
+        entireWeek = false;
+        excluded.clear();
+    }
+
+    void saveState(Bundle state) {
+        state.putString("recipe_id", recipeMeal == null ? null : recipeMeal.id);
+        state.putBoolean("recipe_dinner", dinner);
+        state.putInt("recipe_portions", portions);
+        state.putBoolean("list_week", entireWeek);
+        state.putStringArrayList("list_excluded", new ArrayList<>(excluded));
+        state.putIntegerArrayList("recipe_completed", new ArrayList<>(completed));
+    }
+
+    void restoreState(Bundle state) {
+        recipeMeal = MealPlanner.findById(state.getString("recipe_id"));
+        dinner = state.getBoolean("recipe_dinner");
+        portions = state.getInt("recipe_portions", 1);
+        entireWeek = state.getBoolean("list_week");
+        if (state.containsKey("list_excluded")) {
+            excluded.addAll(state.getStringArrayList("list_excluded"));
+            completed.addAll(state.getIntegerArrayList("recipe_completed"));
+        }
+    }
+
+    void showRecipe(LinearLayout content) {
+        Meal meal = recipeMeal;
+        Recipes.Recipe recipe = Recipes.forMeal(meal);
+        content.addView(ui.dishPhoto(meal, 23), -1, ui.dp(216));
+        ui.gap(content, 15);
+        LinearLayout facts = ui.row();
+        facts.addView(ui.badge(dinner ? "Bữa tối" : "Bữa trưa", dinner ? AMBER : GREEN,
+                dinner ? GOLD : SOFT));
+        ui.gap(facts, 12);
+        ui.iconInto(facts, Symbol.CLOCK, MUTED, 16);
+        ui.gap(facts, 4);
+        facts.addView(ui.text(recipe.minutes + " phút", 13, MUTED, true));
+        ui.gap(facts, 14);
+        ui.iconInto(facts, Symbol.FIRE, AMBER, 16);
+        ui.gap(facts, 4);
+        ui.share(facts, ui.text("~" + meal.kcal + " kcal/phần", 13, MUTED, true));
+        ui.full(content, facts);
+        ui.gap(content, 10);
+        TextView title = ui.serif(meal.name, 28, INK);
+        ui.heading(title);
+        ui.full(content, title);
+        ui.gap(content, 6);
+        ui.full(content, ui.text(meal.portion + "  ·  " + host.money(meal.price) + "/phần", 14, MUTED, false));
+        if (meal.bought) {
+            ui.gap(content, 8);
+            ui.full(content, ui.text("Bữa ăn ngoài · Giá mua tham khảo. Dưới đây là cách tự làm tại nhà.",
+                    13, AMBER, true));
+        } else if (recipe.ingredients.get(0).name.equals("Gạo")) {
+            ui.gap(content, 8);
+            ui.full(content, ui.text("Thời gian chế biến tính khi đã có cơm chín.", 13, MUTED, false));
+        }
+        ui.gap(content, 17);
+
+        LinearLayout actions = ui.row();
+        ui.share(actions, ui.button("Xem cách làm", GREEN, SOFT, host::scrollToSteps));
+        ui.gap(actions, 9);
+        ui.share(actions, ui.button("Ghi món", GREEN, WHITE, () -> host.logPlannedMeal(meal, dinner)));
+        ui.full(content, actions);
+        ui.gap(content, 20);
+
+        LinearLayout header = ui.row();
+        ui.share(header, ui.text("Nguyên liệu", 19, INK, true));
+        header.addView(portionControl(-1));
+        TextView count = ui.text(portions + " phần", 15, INK, true);
+        count.setGravity(Gravity.CENTER);
+        header.addView(count, ui.dp(66), -2);
+        header.addView(portionControl(1));
+        ui.full(content, header);
+        ingredients = new ArrayList<>();
+        for (Ingredient item : recipe.ingredients) {
+            ingredients.add(new Ingredient(item.name, item.amount * portions, item.unit));
+        }
+        ingredientChecklist(content, false);
+        ui.gap(content, 19);
+
+        LinearLayout steps = ui.col();
+        steps.setId(R.id.cooking_steps);
+        ui.full(steps, ui.text("Cách làm", 20, INK, true));
+        ui.gap(steps, 6);
+        ui.full(steps, ui.text("Chạm vào từng bước khi làm xong.", 13, MUTED, false));
+        for (int i = 0; i < recipe.steps.size(); i++) {
+            int step = i;
+            LinearLayout row = ui.row();
+            row.setGravity(Gravity.TOP);
+            boolean done = completed.contains(step);
+            ui.pad(row, 13, 14, 13, 14);
+            ui.action(row, done ? SOFT : WHITE, 16, done ? 0 : BORDER, () -> {
+                if (!completed.add(step)) {
+                    completed.remove(step);
+                }
+                host.refresh();
+            });
+            TextView number = ui.text(done ? "✓" : String.valueOf(step + 1), 15, WHITE, true);
+            number.setGravity(Gravity.CENTER);
+            number.setBackground(ui.surface(GREEN, 16, 0));
+            row.addView(number, ui.dp(30), ui.dp(30));
+            ui.gap(row, 12);
+            TextView body = ui.text(recipe.step(step, portions), 15, done ? GREEN : INK, false);
+            body.setIncludeFontPadding(true);
+            body.setLineSpacing(ui.dp(3), 1);
+            row.setBaselineAligned(false);
+            ui.share(row, body);
+            ui.gap(steps, 10);
+            ui.full(steps, row);
+        }
+        ui.full(content, steps);
+        if (completed.size() == recipe.steps.size()) {
+            ui.gap(content, 14);
+            ui.full(content, ui.button("Ghi vào nhật ký", GREEN, SOFT, () -> host.logPlannedMeal(meal, dinner)));
+        }
+    }
+
+    private View portionControl(int delta) {
+        TextView button = ui.button(delta < 0 ? "−" : "+", GREEN, SOFT, () -> {
+            portions += delta;
+            host.refresh();
+        });
+        button.setContentDescription(delta < 0 ? "Giảm số phần nấu" : "Tăng số phần nấu");
+        button.setMinWidth(ui.dp(42));
+        button.setTextSize(18);
+        button.setEnabled(delta < 0 ? portions > 1 : portions < 8);
+        button.setAlpha(button.isEnabled() ? 1f : 0.45f);
+        return button;
+    }
+
+    void showList(LinearLayout content, MealPlanner.Plan plan, int selectedDay, String dateLabel) {
+        ui.full(content, ui.serif("Danh sách đi chợ", 27, INK));
+        ui.gap(content, 12);
+        LinearLayout dates = ui.row();
+        ui.share(dates, ui.button(dateLabel, entireWeek ? GREEN : WHITE, entireWeek ? SOFT : GREEN,
+                () -> changeRange(false)));
+        ui.gap(dates, 7);
+        ui.share(dates, ui.button("Cả tuần", entireWeek ? WHITE : GREEN, entireWeek ? GREEN : SOFT,
+                () -> changeRange(true)));
+        ui.full(content, dates);
+        ui.gap(content, 16);
+
+        Map<String, Ingredient> combined = new LinkedHashMap<>();
+        int meals = 0;
+        for (int i = 0; i < plan.days.size(); i++) {
+            Day day = plan.days.get(i);
+            if ((!entireWeek && i != selectedDay) || !day.isAvailable()) {
+                continue;
+            }
+            for (Meal meal : new Meal[] { day.lunch, day.dinner }) {
+                if (meal.bought) {
+                    continue;
+                }
+                meals++;
+                for (Ingredient item : Recipes.forMeal(meal).ingredients) {
+                    combined.merge(item.name, item, (first, second) ->
+                            new Ingredient(first.name, first.amount + second.amount, first.unit));
+                }
+            }
+        }
+        ingredients = new ArrayList<>(combined.values());
+        if (meals == 0) {
+            ui.full(content, ui.text("Chưa có bữa tự nấu trong khoảng này.", 16, INK, true));
+            ui.gap(content, 10);
+            ui.full(content, ui.button("Tuỳ chỉnh lịch ăn", GREEN, SOFT, host::openSettings));
+            return;
+        }
+        ui.full(content, ui.text(meals + " bữa tự nấu  ·  " + ingredients.size() + " nguyên liệu", 17, INK, true));
+        ingredientChecklist(content, true);
+    }
+
+    private void changeRange(boolean weekly) {
+        if (weekly != entireWeek) {
+            entireWeek = weekly;
+            excluded.clear();
+            host.render();
+        }
+    }
+
+    private void ingredientChecklist(LinearLayout content, boolean showStoreLink) {
+        ui.gap(content, 6);
+        ui.full(content, ui.text("Bỏ chọn nguyên liệu bạn đã có.", 13, MUTED, false));
+        ui.gap(content, 10);
+        LinearLayout list = ui.card(WHITE);
+        ui.pad(list, 10, 4, 15, 4);
+        for (Ingredient item : ingredients) {
+            LinearLayout row = ui.row();
+            CheckBox check = new CheckBox(host);
+            check.setText(item.name);
+            check.setTextColor(INK);
+            check.setTextSize(15);
+            check.setMinHeight(ui.dp(47));
+            check.setChecked(!excluded.contains(item.name));
+            check.setOnCheckedChangeListener((view, selected) -> {
+                if (selected) {
+                    excluded.remove(item.name);
+                } else {
+                    excluded.add(item.name);
+                }
+                updateBuyButton();
+            });
+            ui.share(row, check);
+            row.addView(ui.text(item.amount + " " + item.unit, 14, GREEN, true));
+            row.setOnClickListener(view -> check.toggle());
+            ui.full(list, row);
+        }
+        ui.full(content, list);
+        ui.gap(content, 10);
+        LinearLayout share = ui.row();
+        ui.share(share, ui.button("Sao chép", GREEN, SOFT, () -> exportList(false)));
+        ui.gap(share, 8);
+        ui.share(share, ui.button("Chia sẻ danh sách", GREEN, SOFT, () -> exportList(true)));
+        ui.full(content, share);
+        if (showStoreLink) {
+            ui.gap(content, 8);
+            ui.full(content, ui.button("Mở WinMart ↗", GREEN, WHITE, host::openWinMart));
+            ui.gap(content, 6);
+            ui.full(content, ui.text("Bạn tự chọn hàng trên trang WinMart. Danh sách và giỏ mẫu chỉ lưu trên máy.",
+                    13, MUTED, false));
+        }
+    }
+
+    private List<Ingredient> selectedIngredients() {
+        List<Ingredient> selected = new ArrayList<>();
+        for (Ingredient item : ingredients) {
+            if (!excluded.contains(item.name)) {
+                selected.add(item);
+            }
+        }
+        return selected;
+    }
+
+    private void exportList(boolean share) {
+        List<Ingredient> selection = selectedIngredients();
+        if (selection.isEmpty()) {
+            host.message("Hãy chọn nguyên liệu cần mua.");
+            return;
+        }
+        StringBuilder text = new StringBuilder("Danh sách đi chợ");
+        for (Ingredient item : selection) {
+            text.append("\n• ").append(item.name).append(" — ").append(item.amount).append(" ").append(item.unit);
+        }
+        if (share) {
+            Intent intent = new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text.toString());
+            host.startActivity(Intent.createChooser(intent, "Chia sẻ danh sách đi chợ"));
+            return;
+        }
+        host.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SmartMeal", text));
+        host.message("Đã sao chép danh sách");
+    }
+
+    View footer() {
+        LinearLayout footer = ui.col();
+        footer.setBackgroundColor(WHITE);
+        ui.pad(footer, 18, 10, 18, 12);
+        footer.setElevation(ui.dp(6));
+        if (ingredients.isEmpty()) {
+            ui.full(footer, ui.button("Xem cửa hàng", WHITE, GREEN, host::openStore));
+        } else {
+            buy = ui.button("", WHITE, GREEN, () -> host.addToCart(selectedIngredients()));
+            updateBuyButton();
+            ui.full(footer, buy);
+        }
+        return footer;
+    }
+
+    private void updateBuyButton() {
+        int count = selectedIngredients().size();
+        buy.setText(host.getResources().getQuantityString(R.plurals.add_selected, count, count));
+        buy.setEnabled(count > 0);
+        buy.setAlpha(count > 0 ? 1 : 0.5f);
+    }
+}

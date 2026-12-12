@@ -4,6 +4,8 @@
 
     <application
         android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/app_icon"
         android:label="SmartMeal"
         android:supportsRtl="true"

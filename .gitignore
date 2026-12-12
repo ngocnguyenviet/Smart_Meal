@@ -5,5 +5,6 @@
 *.iml
 local.properties
 /artifacts/*.apk
+/artifacts/*.mp4
 /BL_CH2021_0704_Thi truong va phan khuc KH.pdf
 /Nhom6_Phan_tich_KH_va_BMC_SmartMeal.pdf

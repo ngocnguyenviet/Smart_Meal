@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="add_selected">
+        <item quantity="other">Thêm vào giỏ mẫu · %1$d nguyên liệu</item>
+    </plurals>
+    <string name="eat_out">%1$s · Ăn ngoài</string>
+    <string name="home_cooking">%1$s · Tự nấu</string>
+</resources>

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="vn.smartmeal.app.MarketChecks"
+        android:targetPackage="vn.smartmeal.app" />
+</manifest>

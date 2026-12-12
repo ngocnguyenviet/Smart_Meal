@@ -1,6 +1,7 @@
 package vn.smartmeal.app;
 
 import java.text.Normalizer;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -158,6 +159,11 @@ public final class MealPlanner {
     /** The budget covers both meals per person, and the time cap applies to each home meal. */
     public static Plan generate(int dailyBudget, int maxCookingMinutes,
                                 boolean[] lunchBought, boolean[] dinnerBought) {
+        return generate(dailyBudget, maxCookingMinutes, lunchBought, dinnerBought, null, LocalDate.now());
+    }
+
+    static Plan generate(int dailyBudget, int maxCookingMinutes, boolean[] lunchBought,
+                         boolean[] dinnerBought, UserProfile profile, LocalDate start) {
         if (dailyBudget < 0 || maxCookingMinutes < 0) {
             throw new IllegalArgumentException("Budget and cooking limit must be non-negative");
         }
@@ -183,7 +189,7 @@ public final class MealPlanner {
             List<Meal> dinnerOptions = buyDinner ? bought : home;
             Day previous = dayIndex == 0 ? null : days.get(dayIndex - 1);
             Day day = chooseDay(lunchOptions, dinnerOptions, buyLunch, buyDinner,
-                    dailyBudget, uses, previous, dayIndex);
+                    dailyBudget, uses, previous, dayIndex, profile, start.plusDays(dayIndex));
             if (day.isAvailable()) {
                 uses.put(day.lunch, usesOf(uses, day.lunch) + 1);
                 uses.put(day.dinner, usesOf(uses, day.dinner) + 1);
@@ -197,7 +203,14 @@ public final class MealPlanner {
     public static Plan restore(int dailyBudget, int maxCookingMinutes,
                                boolean[] lunchBought, boolean[] dinnerBought,
                                String[] lunchMealIds, String[] dinnerMealIds) {
-        Plan fallback = generate(dailyBudget, maxCookingMinutes, lunchBought, dinnerBought);
+        return restore(dailyBudget, maxCookingMinutes, lunchBought, dinnerBought,
+                lunchMealIds, dinnerMealIds, null, LocalDate.now());
+    }
+
+    static Plan restore(int dailyBudget, int maxCookingMinutes, boolean[] lunchBought,
+                        boolean[] dinnerBought, String[] lunchMealIds, String[] dinnerMealIds,
+                        UserProfile profile, LocalDate start) {
+        Plan fallback = generate(dailyBudget, maxCookingMinutes, lunchBought, dinnerBought, profile, start);
         List<Day> restored = new ArrayList<>(DAYS);
         for (int dayIndex = 0; dayIndex < DAYS; dayIndex++) {
             Day day = fallback.days.get(dayIndex);
@@ -257,7 +270,9 @@ public final class MealPlanner {
 
     private static Day chooseDay(List<Meal> lunchOptions, List<Meal> dinnerOptions,
                                  boolean buyLunch, boolean buyDinner, int budget,
-                                 Map<Meal, Integer> uses, Day previous, int dayIndex) {
+                                 Map<Meal, Integer> uses, Day previous, int dayIndex,
+                                 UserProfile profile, LocalDate date) {
+        int maintenance = profile == null ? 0 : profile.maintenance();
         Meal bestLunch = null;
         Meal bestDinner = null;
         int bestScore = Integer.MAX_VALUE;
@@ -272,6 +287,9 @@ public final class MealPlanner {
                     continue;
                 }
                 int score = (usesOf(uses, lunch) + usesOf(uses, dinner)) * 100;
+                if (profile != null) {
+                    score += profile.preference(lunch, dinner, date, maintenance);
+                }
                 if (previous != null) {
                     if (lunch == previous.lunch || lunch == previous.dinner) {
                         score += 25;
