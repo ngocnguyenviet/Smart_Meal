@@ -1,6 +1,6 @@
 # SmartMeal cho Android
 
-SmartMeal giúp sinh viên và người đi làm bận rộn lên thực đơn món Việt theo ngân sách và thời gian nấu. Bản demo 0.3.0 có hồ sơ riêng cho từng người, thực đơn trưa và tối trong 7 ngày, 33 công thức, 65 ảnh nguyên liệu, nhật ký bữa ăn và gian hàng mô phỏng.
+SmartMeal giúp sinh viên và người đi làm bận rộn lên thực đơn món Việt theo ngân sách và thời gian nấu. Bản demo 0.4.0 thêm tủ lạnh cá nhân, gợi ý món theo nguyên liệu đang có và tự tính phần còn thiếu khi đi chợ.
 
 <img src="docs/demo/chao-mung.png" alt="Đăng nhập hoặc tiếp tục dưới dạng khách" width="214"> <img src="docs/demo/muc-tieu.png" alt="Lựa chọn mục tiêu" width="214"> <img src="docs/demo/tong-ket.png" alt="Biểu đồ dinh dưỡng 7 ngày" width="214">
 
@@ -8,9 +8,11 @@ SmartMeal giúp sinh viên và người đi làm bận rộn lên thực đơn m
 
 ## Chạy bản demo
 
-[Tải SmartMeal-demo.apk](https://github.com/ngocnguyenviet/Smart_Meal/releases/download/v0.3.0-demo/SmartMeal-demo.apk) · [Thông tin phiên bản 0.3.0](https://github.com/ngocnguyenviet/Smart_Meal/releases/tag/v0.3.0-demo)
+[Tải SmartMeal-demo.apk](https://github.com/ngocnguyenviet/Smart_Meal/releases/download/v0.4.0-demo/SmartMeal-demo.apk) · [Thông tin phiên bản 0.4.0](https://github.com/ngocnguyenviet/Smart_Meal/releases/tag/v0.4.0-demo)
 
 Bản demo hỗ trợ Android 8.0 trở lên. Các chức năng chính và gian hàng mẫu chạy ngoại tuyến. Mở trang WinMart hoặc tìm siêu thị trên Google Maps cần có mạng và ứng dụng phù hợp trên thiết bị.
+
+**Cài mới 0.4.0**. APK phát hành dùng khóa ký demo mới. Hãy dùng thiết bị hoặc máy ảo khác nếu muốn tiếp tục giữ dữ liệu trên bản 0.3.0. Gỡ bản đã cài sẽ xóa hồ sơ và nhật ký trên thiết bị.
 
 **Build từ mã nguồn.** Chuẩn bị JDK 17 trở lên, Android SDK 36 và Build Tools 36.0.0. Cần thiết bị Android có camera để thử thao tác chụp. Lần đồng bộ hoặc build đầu tiên có thể cần mạng để tải Gradle và bộ công cụ Android.
 
@@ -55,10 +57,20 @@ Biểu đồ chỉ cộng đạm, chất béo, carb và năng lượng của hai
 
 ## Kịch bản trình diễn
 
+### Có gì trong tủ lạnh?
+
+1. Trong **Thực đơn** hoặc **Đi chợ**, mở **Có gì trong tủ lạnh?**. Chọn **Thêm nguyên liệu**, tìm `gao` hoặc `gạo` rồi nhập 80 g. Có thể thêm trứng theo quả, dầu ăn theo ml hoặc chọn **Sửa** để cập nhật số lượng.
+2. Chọn số khẩu phần rồi xem tối đa ba món từ danh mục công thức. App ưu tiên món đủ nguyên liệu, sau đó xếp theo lượng và loại nguyên liệu đang có. Chạm vào món để xem công thức đầy đủ và phần còn thiếu cho số khẩu phần đã chọn.
+3. Mở **Đi chợ → Danh sách đi chợ** và chọn ngày hoặc **Cả tuần**. App cộng nhu cầu của các món tự nấu rồi trừ tồn kho một lần. Nếu cần 120 g gạo và có 80 g, danh sách ghi 40 g. Khi thêm vào giỏ mẫu, cửa hàng vẫn bán theo quy cách đóng gói.
+
+Tủ lạnh được lưu riêng cho khách hoặc từng tài khoản trên thiết bị. Việc xem gợi ý, sao chép danh sách hay thêm hàng vào giỏ giữ nguyên lượng tồn. Dùng **Sửa** để cập nhật lại sau khi nấu.
+
+### Thực đơn, nhật ký và giỏ hàng
+
 1. Mở **Tuỳ chỉnh**, nhập 70.000 đ/ngày cho hai bữa của một người và tối đa 20 phút nấu mỗi bữa.
 2. Đặt một bữa trưa là **Ăn ngoài** và giữ bữa tối **Tự nấu**. Bấm **Cập nhật thực đơn**, chọn ngày và thử **Đổi món**.
 3. Chạm ảnh hoặc **Cách làm**. Tăng lên hai phần, xem lượng nguyên liệu thay đổi rồi bấm **Xem cách làm**. Chạm từng bước khi hoàn thành. Món ăn ngoài có công thức tham khảo để tự làm. Kcal và chi phí trên thẻ món tính theo một phần.
-4. Bỏ chọn nguyên liệu sẵn có, bấm **Thêm vào giỏ mẫu**. Để mua cho nhiều bữa, dùng **Đi chợ → Danh sách đi chợ → Cả tuần**. Danh sách này cộng nguyên liệu của các bữa tự nấu cho một người, bỏ qua bữa ăn ngoài và ngày thiếu thực đơn. Mỗi lần thêm sẽ tăng số gói trong giỏ.
+4. Kiểm tra lượng còn thiếu sau khi trừ tủ lạnh rồi bấm **Thêm vào giỏ mẫu**. Để mua cho nhiều bữa, dùng **Đi chợ → Danh sách đi chợ → Cả tuần**. Danh sách này tính các bữa tự nấu cho một người, bỏ qua bữa ăn ngoài và ngày thiếu thực đơn. Mỗi lần thêm sẽ tăng số gói trong giỏ.
 5. So sánh tổng giá cả giỏ giữa ba cửa hàng, chọn nơi mua rồi chỉnh số gói. Giá món ăn chỉ tính phần nguyên liệu sử dụng. Giỏ hàng tính nguyên gói và phí giao.
 6. Chọn **Tiếp tục đặt hàng**, nhập địa chỉ giả như “Ký túc xá A”, chọn **Đặt đơn demo**. Bấm **Mô phỏng bước tiếp theo** hai lần để chuyển từ đã tiếp nhận sang đang giao và đã giao. Xem lại tại **Đi chợ → Đơn hàng**.
 7. Vào **Đi chợ**, chọn đúng cửa hàng vừa giao rồi bấm **Đăng sản phẩm**. Xem tiền hàng, hoa hồng và khoản cửa hàng nhận. Nhập thử “Cà chua bi”, 250 g, 20.000 đ và đăng. Sản phẩm mới chỉ có tại gian hàng đó trên thiết bị này.
@@ -104,7 +116,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w vn.smartmeal.app.test/vn.smartmeal.app.MarketChecks
 ```
 
-Khi thành công, kết quả có dòng `SmartMeal market, recipe, account and profile checks passed.`
+Khi thành công, kết quả có dòng `SmartMeal pantry checks passed.` cùng kết quả đạt của các kiểm thử chợ, công thức, tài khoản và hồ sơ.
 
 ## Ảnh minh họa
 

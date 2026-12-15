@@ -14,9 +14,7 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import vn.smartmeal.app.MealPlanner.Day;
@@ -27,6 +25,7 @@ import vn.smartmeal.app.Recipes.Ingredient;
 final class KitchenScreen {
     private final MainActivity host;
     private final Ui ui;
+    private final Pantry pantry;
     private final Set<String> excluded = new HashSet<>();
     private final Set<Integer> completed = new HashSet<>();
     private int portions = 1;
@@ -36,15 +35,16 @@ final class KitchenScreen {
     private List<Ingredient> ingredients = new ArrayList<>();
     private TextView buy;
 
-    KitchenScreen(MainActivity host, Ui ui) {
+    KitchenScreen(MainActivity host, Ui ui, Pantry pantry) {
         this.host = host;
         this.ui = ui;
+        this.pantry = pantry;
     }
 
-    void openRecipe(Meal meal, boolean isDinner) {
+    void openRecipe(Meal meal, boolean isDinner, int servings) {
         recipeMeal = meal;
         dinner = isDinner;
-        portions = 1;
+        portions = servings;
         excluded.clear();
         completed.clear();
     }
@@ -74,13 +74,14 @@ final class KitchenScreen {
         }
     }
 
-    void showRecipe(LinearLayout content) {
+    void showRecipe(LinearLayout content, boolean fromPantry) {
         Meal meal = recipeMeal;
         Recipes.Recipe recipe = Recipes.forMeal(meal);
         content.addView(ui.dishPhoto(meal, 23), -1, ui.dp(216));
         ui.gap(content, 15);
         LinearLayout facts = ui.row();
-        facts.addView(ui.badge(dinner ? "Bữa tối" : "Bữa trưa", dinner ? AMBER : GREEN,
+        String mealLabel = fromPantry ? "Tự nấu" : dinner ? "Bữa tối" : "Bữa trưa";
+        facts.addView(ui.badge(mealLabel, dinner ? AMBER : GREEN,
                 dinner ? GOLD : SOFT));
         ui.gap(facts, 12);
         ui.iconInto(facts, Symbol.CLOCK, MUTED, 16);
@@ -122,10 +123,14 @@ final class KitchenScreen {
         header.addView(count, ui.dp(66), -2);
         header.addView(portionControl(1));
         ui.full(content, header);
-        ingredients = new ArrayList<>();
+        List<Ingredient> recipeAmounts = new ArrayList<>();
         for (Ingredient item : recipe.ingredients) {
-            ingredients.add(new Ingredient(item.name, item.amount * portions, item.unit));
+            recipeAmounts.add(new Ingredient(item.name, item.amount * portions, item.unit));
         }
+        recipeAmounts(content, recipeAmounts);
+        ingredients = pantry.missing(recipeAmounts);
+        ui.gap(content, 14);
+        ui.full(content, ui.text("Còn thiếu để nấu", 17, INK, true));
         ingredientChecklist(content, false);
         ui.gap(content, 19);
 
@@ -166,6 +171,19 @@ final class KitchenScreen {
         }
     }
 
+    private void recipeAmounts(LinearLayout content, List<Ingredient> totals) {
+        ui.gap(content, 6);
+        LinearLayout list = ui.card(WHITE);
+        for (Ingredient item : totals) {
+            LinearLayout row = ui.row();
+            ui.pad(row, 0, 4, 0, 4);
+            ui.share(row, ui.text(item.name, 14, INK, false));
+            row.addView(ui.text(item.amount + " " + item.unit, 14, DARK, true));
+            ui.full(list, row);
+        }
+        ui.full(content, list);
+    }
+
     private View portionControl(int delta) {
         TextView button = ui.button(delta < 0 ? "−" : "+", GREEN, SOFT, () -> {
             portions += delta;
@@ -189,9 +207,11 @@ final class KitchenScreen {
         ui.share(dates, ui.button("Cả tuần", entireWeek ? WHITE : GREEN, entireWeek ? GREEN : SOFT,
                 () -> changeRange(true)));
         ui.full(content, dates);
-        ui.gap(content, 16);
+        ui.gap(content, 12);
+        ui.full(content, ui.button("Có gì trong tủ lạnh?", GREEN, SOFT, host::openPantry));
+        ui.gap(content, 14);
 
-        Map<String, Ingredient> combined = new LinkedHashMap<>();
+        List<Ingredient> totals = new ArrayList<>();
         int meals = 0;
         for (int i = 0; i < plan.days.size(); i++) {
             Day day = plan.days.get(i);
@@ -203,20 +223,17 @@ final class KitchenScreen {
                     continue;
                 }
                 meals++;
-                for (Ingredient item : Recipes.forMeal(meal).ingredients) {
-                    combined.merge(item.name, item, (first, second) ->
-                            new Ingredient(first.name, first.amount + second.amount, first.unit));
-                }
+                totals.addAll(Recipes.forMeal(meal).ingredients);
             }
         }
-        ingredients = new ArrayList<>(combined.values());
+        ingredients = pantry.missing(totals);
         if (meals == 0) {
             ui.full(content, ui.text("Chưa có bữa tự nấu trong khoảng này.", 16, INK, true));
             ui.gap(content, 10);
             ui.full(content, ui.button("Tuỳ chỉnh lịch ăn", GREEN, SOFT, host::openSettings));
             return;
         }
-        ui.full(content, ui.text(meals + " bữa tự nấu  ·  " + ingredients.size() + " nguyên liệu", 17, INK, true));
+        ui.full(content, ui.text(meals + " bữa tự nấu  ·  Cần mua " + ingredients.size() + " loại", 17, INK, true));
         ingredientChecklist(content, true);
     }
 
@@ -230,7 +247,13 @@ final class KitchenScreen {
 
     private void ingredientChecklist(LinearLayout content, boolean showStoreLink) {
         ui.gap(content, 6);
-        ui.full(content, ui.text("Bỏ chọn nguyên liệu bạn đã có.", 13, MUTED, false));
+        if (ingredients.isEmpty()) {
+            ui.full(content, ui.text("Tủ lạnh đã đủ nguyên liệu cho lựa chọn này.", 14, GREEN, true));
+            return;
+        }
+        String hint = pantry.stock().isEmpty() ? "Chọn những món cần mua." :
+                "Số lượng bên dưới đã trừ phần có trong tủ lạnh.";
+        ui.full(content, ui.text(hint, 13, MUTED, false));
         ui.gap(content, 10);
         LinearLayout list = ui.card(WHITE);
         ui.pad(list, 10, 4, 15, 4);

@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     private static final String PLUS = "plus";
     private static final String SETTINGS = "settings";
     private static final String SHOPPING = "shopping";
+    private static final String PANTRY = "pantry";
     private static final String[] TYPES = {"Bữa sáng", "Bữa trưa", "Bữa tối", "Bữa phụ"};
     private static final String[] WEEKDAYS = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
     private static final Locale VI = Locale.forLanguageTag("vi-VN");
@@ -93,9 +94,13 @@ public final class MainActivity extends Activity {
     private ProfileSummary summary;
     private PlanScreen planScreen;
     private KitchenScreen kitchen;
+    private Pantry pantry;
+    private PantryScreen pantryScreen;
     private Market market;
     private MarketScreen marketScreen;
     private boolean listFromMarket;
+    private String pantryReturnPage = PLAN;
+    private boolean recipeFromPantry;
     private SharedPreferences prefs;
     private MealPlanner.Plan plan;
     private LocalDate weekStart;
@@ -148,12 +153,16 @@ public final class MainActivity extends Activity {
         prefs = accounts.preferences();
         profile = UserProfile.read(prefs);
         listFromMarket = false;
+        pantryReturnPage = PLAN;
+        recipeFromPantry = false;
         draftMeal = null;
         draftPhoto = null;
         draftType = TYPES[1];
         servings = 1;
         planScreen = new PlanScreen(this, ui);
-        kitchen = new KitchenScreen(this, ui);
+        pantry = new Pantry(prefs);
+        pantryScreen = new PantryScreen(this, ui, pantry);
+        kitchen = new KitchenScreen(this, ui, pantry);
         market = new Market(prefs);
         marketScreen = new MarketScreen(this, ui, market);
         readPlan();
@@ -176,7 +185,10 @@ public final class MainActivity extends Activity {
         if (AUTH.equals(page)) login.restore(state);
         if (SETUP.equals(page)) setup.restore(state);
         listFromMarket = state.getBoolean("list_from_market");
+        pantryReturnPage = state.getString("pantry_return_page", PLAN);
+        recipeFromPantry = state.getBoolean("recipe_from_pantry");
         kitchen.restoreState(state);
+        pantryScreen.restoreState(state);
         marketScreen.restoreState(state);
         selectedDay = state.getInt("selected_day", selectedDay);
         journalDate = parseDate(state.getString("journal_date"), journalDate);
@@ -195,7 +207,10 @@ public final class MainActivity extends Activity {
         if (AUTH.equals(page)) login.save(state);
         if (SETUP.equals(page)) setup.save(state);
         state.putBoolean("list_from_market", listFromMarket);
+        state.putString("pantry_return_page", pantryReturnPage);
+        state.putBoolean("recipe_from_pantry", recipeFromPantry);
         kitchen.saveState(state);
+        pantryScreen.saveState(state);
         marketScreen.saveState(state);
         state.putInt("selected_day", selectedDay);
         state.putString("journal_date", journalDate.toString());
@@ -221,6 +236,14 @@ public final class MainActivity extends Activity {
             return;
         }
         if (MARKET.equals(page) && marketScreen.back()) {
+            return;
+        }
+        if (RECIPE.equals(page) && recipeFromPantry) {
+            returnTo(PANTRY);
+            return;
+        }
+        if (PANTRY.equals(page)) {
+            returnTo(pantryReturnPage);
             return;
         }
         if (SHOPPING.equals(page) && listFromMarket) {
@@ -417,7 +440,8 @@ public final class MainActivity extends Activity {
             case PLUS -> showPlus(content);
             case SETTINGS -> showSettings(content);
             case MARKET -> marketScreen.show(content);
-            case RECIPE -> kitchen.showRecipe(content);
+            case PANTRY -> pantryScreen.show(content);
+            case RECIPE -> kitchen.showRecipe(content, recipeFromPantry);
             case SHOPPING -> kitchen.showList(content, plan, selectedDay, dayLabel(weekStart.plusDays(selectedDay)));
             default -> planScreen.show(content, plan, weekStart, selectedDay, profile);
         }
@@ -437,7 +461,8 @@ public final class MainActivity extends Activity {
     private View header() {
         LinearLayout header = ui.row();
         ui.pad(header, 18, 6, 18, 7);
-        boolean nested = PLUS.equals(page) || RECIPE.equals(page) || SHOPPING.equals(page) || SETTINGS.equals(page)
+        boolean nested = PLUS.equals(page) || RECIPE.equals(page) || SHOPPING.equals(page)
+                || PANTRY.equals(page) || SETTINGS.equals(page)
                 || (MARKET.equals(page) && !marketScreen.atStore());
         if (nested) {
             header.addView(iconButton(Symbol.CHEVRON_LEFT, "Quay lại", this::onBackPressed),
@@ -494,8 +519,10 @@ public final class MainActivity extends Activity {
     }
 
     private void addTab(LinearLayout nav, String tab, String title, Symbol symbol) {
-        boolean selected = tab.equals(page) || (PROFILE.equals(tab) && PLUS.equals(page))
-                || (PLAN.equals(tab) && (SETTINGS.equals(page) || SHOPPING.equals(page)));
+        String section = PANTRY.equals(page) ? pantryReturnPage : page;
+        boolean selected = tab.equals(section) || (PROFILE.equals(tab) && PLUS.equals(section))
+                || (PLAN.equals(tab) && (SETTINGS.equals(section) || SHOPPING.equals(section) && !listFromMarket))
+                || (MARKET.equals(tab) && SHOPPING.equals(section) && listFromMarket);
         LinearLayout item = ui.col();
         item.setGravity(Gravity.CENTER);
         item.setMinimumHeight(ui.dp(54));
@@ -529,8 +556,25 @@ public final class MainActivity extends Activity {
     }
 
     void openRecipe(Meal meal, boolean dinner) {
-        kitchen.openRecipe(meal, dinner);
+        recipeFromPantry = false;
+        kitchen.openRecipe(meal, dinner, 1);
         navigate(RECIPE);
+    }
+
+    void openPantry() {
+        pantryReturnPage = page;
+        navigate(PANTRY);
+    }
+
+    void openPantryRecipe(Meal meal, int portions) {
+        recipeFromPantry = true;
+        kitchen.openRecipe(meal, false, portions);
+        navigate(RECIPE);
+    }
+
+    private void returnTo(String destination) {
+        page = destination;
+        transition(-1);
     }
 
     void scrollToSteps() {
@@ -541,7 +585,7 @@ public final class MainActivity extends Activity {
     void logPlannedMeal(Meal meal, boolean dinner) {
         clearDraftPhoto();
         draftMeal = meal;
-        draftDate = weekStart.plusDays(selectedDay);
+        draftDate = RECIPE.equals(page) && recipeFromPantry ? LocalDate.now() : weekStart.plusDays(selectedDay);
         draftType = dinner ? TYPES[2] : TYPES[1];
         servings = 1;
         navigate(LOG);

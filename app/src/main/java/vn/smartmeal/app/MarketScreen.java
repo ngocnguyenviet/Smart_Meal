@@ -162,6 +162,8 @@ final class MarketScreen {
         ui.gap(shortcuts, 8);
         ui.share(shortcuts, ui.button("Đơn hàng", GREEN, WHITE, () -> go(Page.ORDERS)));
         ui.full(content, shortcuts);
+        ui.gap(content, 8);
+        ui.full(content, ui.button("Có gì trong tủ lạnh?", GREEN, SOFT, host::openPantry));
         ui.gap(content, 10);
         ui.full(content, ui.text("Liên kết bên ngoài", 12, MUTED, true));
         ui.gap(content, 4);

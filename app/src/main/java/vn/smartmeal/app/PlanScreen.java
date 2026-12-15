@@ -39,6 +39,19 @@ final class PlanScreen {
         ui.gap(content, 13);
         ui.full(content, calendar(weekStart, selectedDay));
         ui.gap(content, 14);
+        LinearLayout pantry = ui.row();
+        ui.action(pantry, SOFT, 18, 0, host::openPantry);
+        ui.pad(pantry, 14, 10, 14, 10);
+        ui.iconInto(pantry, Symbol.LEAF, GREEN, 22);
+        ui.gap(pantry, 10);
+        LinearLayout pantryLabel = ui.col();
+        ui.full(pantryLabel, ui.text("Có gì trong tủ lạnh?", 15, DARK, true));
+        ui.gap(pantryLabel, 3);
+        ui.full(pantryLabel, ui.text("Tìm món từ nguyên liệu đang có", 12, MUTED, false));
+        ui.share(pantry, pantryLabel);
+        ui.iconInto(pantry, Symbol.ARROW, GREEN, 20);
+        ui.full(content, pantry);
+        ui.gap(content, 14);
         Day day = plan.days.get(selectedDay);
         if (day.isAvailable()) {
             ui.full(content, summary(day, plan));

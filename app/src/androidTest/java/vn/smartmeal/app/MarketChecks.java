@@ -37,7 +37,9 @@ public final class MarketChecks extends Instrumentation {
             checkCartAndOrders(prefs);
             checkProfiles(prefs);
             AccountChecks.run(context);
-            result.putString("stream", "\nSmartMeal market, recipe, account and profile checks passed.\n");
+            PantryChecks.run(context);
+            result.putString("stream", "\nSmartMeal market, recipe, account and profile checks passed.\n"
+                    + "SmartMeal pantry checks passed.\n");
             resultCode = Activity.RESULT_OK;
         } catch (RuntimeException | AssertionError failure) {
             result.putString("stream", "\n" + Log.getStackTraceString(failure) + "\n");
