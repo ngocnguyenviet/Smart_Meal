@@ -26,12 +26,11 @@ final class KitchenScreen {
     private final MainActivity host;
     private final Ui ui;
     private final Pantry pantry;
-    private final Set<String> excluded = new HashSet<>();
+    private final SelectionState selection = new SelectionState();
     private final Set<Integer> completed = new HashSet<>();
     private int portions = 1;
     private Meal recipeMeal;
     private boolean dinner;
-    private boolean entireWeek;
     private List<Ingredient> ingredients = new ArrayList<>();
     private TextView buy;
 
@@ -45,21 +44,19 @@ final class KitchenScreen {
         recipeMeal = meal;
         dinner = isDinner;
         portions = servings;
-        excluded.clear();
+        selection.openRecipe();
         completed.clear();
     }
 
     void openList() {
-        entireWeek = false;
-        excluded.clear();
+        selection.openList();
     }
 
     void saveState(Bundle state) {
         state.putString("recipe_id", recipeMeal == null ? null : recipeMeal.id);
         state.putBoolean("recipe_dinner", dinner);
         state.putInt("recipe_portions", portions);
-        state.putBoolean("list_week", entireWeek);
-        state.putStringArrayList("list_excluded", new ArrayList<>(excluded));
+        selection.saveState(state);
         state.putIntegerArrayList("recipe_completed", new ArrayList<>(completed));
     }
 
@@ -67,14 +64,16 @@ final class KitchenScreen {
         recipeMeal = MealPlanner.findById(state.getString("recipe_id"));
         dinner = state.getBoolean("recipe_dinner");
         portions = state.getInt("recipe_portions", 1);
-        entireWeek = state.getBoolean("list_week");
-        if (state.containsKey("list_excluded")) {
-            excluded.addAll(state.getStringArrayList("list_excluded"));
-            completed.addAll(state.getIntegerArrayList("recipe_completed"));
+        selection.restoreState(state);
+        completed.clear();
+        ArrayList<Integer> restoredCompleted = state.getIntegerArrayList("recipe_completed");
+        if (restoredCompleted != null) {
+            completed.addAll(restoredCompleted);
         }
     }
 
     void showRecipe(LinearLayout content, boolean fromPantry) {
+        selection.setShowingList(false);
         Meal meal = recipeMeal;
         Recipes.Recipe recipe = Recipes.forMeal(meal);
         content.addView(ui.dishPhoto(meal, 23), -1, ui.dp(216));
@@ -198,6 +197,8 @@ final class KitchenScreen {
     }
 
     void showList(LinearLayout content, MealPlanner.Plan plan, int selectedDay, String dateLabel) {
+        selection.setShowingList(true);
+        boolean entireWeek = selection.entireWeek();
         ui.full(content, ui.serif("Danh sách đi chợ", 27, INK));
         ui.gap(content, 12);
         LinearLayout dates = ui.row();
@@ -238,9 +239,7 @@ final class KitchenScreen {
     }
 
     private void changeRange(boolean weekly) {
-        if (weekly != entireWeek) {
-            entireWeek = weekly;
-            excluded.clear();
+        if (selection.changeRange(weekly)) {
             host.render();
         }
     }
@@ -264,13 +263,9 @@ final class KitchenScreen {
             check.setTextColor(INK);
             check.setTextSize(15);
             check.setMinHeight(ui.dp(47));
-            check.setChecked(!excluded.contains(item.name));
+            check.setChecked(selection.isSelected(item));
             check.setOnCheckedChangeListener((view, selected) -> {
-                if (selected) {
-                    excluded.remove(item.name);
-                } else {
-                    excluded.add(item.name);
-                }
+                selection.setSelected(item, selected);
                 updateBuyButton();
             });
             ui.share(row, check);
@@ -295,13 +290,7 @@ final class KitchenScreen {
     }
 
     private List<Ingredient> selectedIngredients() {
-        List<Ingredient> selected = new ArrayList<>();
-        for (Ingredient item : ingredients) {
-            if (!excluded.contains(item.name)) {
-                selected.add(item);
-            }
-        }
-        return selected;
+        return selection.selectedFrom(ingredients);
     }
 
     private void exportList(boolean share) {
@@ -345,5 +334,95 @@ final class KitchenScreen {
         buy.setText(host.getResources().getQuantityString(R.plurals.add_selected, count, count));
         buy.setEnabled(count > 0);
         buy.setAlpha(count > 0 ? 1 : 0.5f);
+    }
+
+    static final class SelectionState {
+        private final Set<String> listExcluded = new HashSet<>();
+        private final Set<String> recipeExcluded = new HashSet<>();
+        private boolean entireWeek;
+        private boolean showingList;
+
+        static String key(Ingredient item) {
+            return item.name + "|" + item.unit;
+        }
+
+        void openList() {
+            entireWeek = false;
+            showingList = true;
+            listExcluded.clear();
+        }
+
+        void openRecipe() {
+            showingList = false;
+            recipeExcluded.clear();
+        }
+
+        void setShowingList(boolean list) {
+            showingList = list;
+        }
+
+        boolean entireWeek() {
+            return entireWeek;
+        }
+
+        boolean changeRange(boolean weekly) {
+            if (weekly == entireWeek) {
+                return false;
+            }
+            entireWeek = weekly;
+            listExcluded.clear();
+            return true;
+        }
+
+        boolean isSelected(Ingredient item) {
+            return !activeExcluded().contains(key(item));
+        }
+
+        void setSelected(Ingredient item, boolean selected) {
+            String key = key(item);
+            Set<String> target = activeExcluded();
+            if (selected) {
+                target.remove(key);
+            } else {
+                target.add(key);
+            }
+        }
+
+        List<Ingredient> selectedFrom(List<Ingredient> items) {
+            Set<String> current = activeExcluded();
+            List<Ingredient> selected = new ArrayList<>();
+            for (Ingredient item : items) {
+                if (!current.contains(key(item))) {
+                    selected.add(item);
+                }
+            }
+            return selected;
+        }
+
+        void saveState(Bundle state) {
+            state.putBoolean("list_week", entireWeek);
+            state.putBoolean("kitchen_showing_list", showingList);
+            state.putStringArrayList("list_excluded", new ArrayList<>(listExcluded));
+            state.putStringArrayList("recipe_excluded", new ArrayList<>(recipeExcluded));
+        }
+
+        void restoreState(Bundle state) {
+            entireWeek = state.getBoolean("list_week");
+            showingList = state.getBoolean("kitchen_showing_list");
+            listExcluded.clear();
+            ArrayList<String> restoredList = state.getStringArrayList("list_excluded");
+            if (restoredList != null) {
+                listExcluded.addAll(restoredList);
+            }
+            recipeExcluded.clear();
+            ArrayList<String> restoredRecipe = state.getStringArrayList("recipe_excluded");
+            if (restoredRecipe != null) {
+                recipeExcluded.addAll(restoredRecipe);
+            }
+        }
+
+        private Set<String> activeExcluded() {
+            return showingList ? listExcluded : recipeExcluded;
+        }
     }
 }

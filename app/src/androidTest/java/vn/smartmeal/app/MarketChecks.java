@@ -87,6 +87,10 @@ public final class MarketChecks extends Instrumentation {
                 () -> withTempPrefs(context, prefs -> checkRecipeCoverage(new Market(prefs)))));
         cases.add(new TestCase(marketClass, "cartAndOrders",
                 () -> withTempPrefs(context, MarketChecks::checkCartAndOrders)));
+        cases.add(new TestCase(marketClass, "cartBatchValidationCapacityAndAtomicity",
+                () -> withTempPrefs(context, MarketChecks::checkCartBatchValidationAndAtomicity)));
+        cases.add(new TestCase(marketClass, "mealPlannerBudgetTimeSlotAndSwap",
+                MarketChecks::checkMealPlannerConstraints));
         cases.add(new TestCase(marketClass, "profiles",
                 () -> withTempPrefs(context, MarketChecks::checkProfiles)));
         cases.add(new TestCase(marketClass, "runnerReportsStartedPassedAndFailedCases",
@@ -105,6 +109,10 @@ public final class MarketChecks extends Instrumentation {
                 () -> PantryChecks.checkMissingAndCart(context)));
         cases.add(new TestCase(pantryClass, "suggestions",
                 () -> PantryChecks.checkSuggestions(context)));
+        cases.add(new TestCase(pantryClass, "suggestionsRespectTimeAndPriceLimits",
+                () -> PantryChecks.checkSuggestionsWithLimits(context)));
+        cases.add(new TestCase(pantryClass, "kitchenSelectionIsolationAndSavedState",
+                PantryChecks::checkKitchenSelectionIsolation));
 
         cases.add(new TestCase(stabilityClass, "malformedPreferencesDoNotCrashStartup",
                 () -> StabilityChecks.checkMalformedPreferencesStartup(context)));
@@ -347,6 +355,166 @@ public final class MarketChecks extends Instrumentation {
         require(changed, "Preferences should influence meal suggestions");
         profile.birth = java.time.LocalDate.now().minusYears(17);
         require(profile.maintenance() == 0, "Adult formula used for a minor");
+    }
+
+    private static void checkMealPlannerConstraints() {
+        boolean[] mixedLunch = {false, true, false, true, false, true, false};
+        boolean[] mixedDinner = {false, false, true, true, false, false, true};
+        MealPlanner.Plan plan = MealPlanner.generate(70_000, 15, mixedLunch, mixedDinner);
+        for (int i = 0; i < MealPlanner.DAYS; i++) {
+            MealPlanner.Day day = plan.days.get(i);
+            require(day.isAvailable() && day.totalPrice() <= 70_000,
+                    "7-day plan must enforce daily pair budget on day " + i);
+            require(day.lunch.bought == mixedLunch[i] && day.dinner.bought == mixedDinner[i],
+                    "Meal slots must match home/bought schedule on day " + i);
+            require((day.lunch.bought || day.lunch.minutes <= 15)
+                    && (day.dinner.bought || day.dinner.minutes <= 15),
+                    "Home meals must stay within cooking time limit on day " + i);
+        }
+
+        // Empty states for impossible cooking time and impossible budget.
+        boolean[] allHome = new boolean[MealPlanner.DAYS];
+        boolean[] allBought = {true, true, true, true, true, true, true};
+        MealPlanner.Plan tooFast = MealPlanner.generate(90_000, 5, allHome, allHome);
+        for (MealPlanner.Day day : tooFast.days) {
+            require(!day.isAvailable() && day.unavailableReason == MealPlanner.UnavailableReason.COOKING_TIME
+                    && day.minimumPrice == 0, "5-minute home plan must report COOKING_TIME empty state");
+        }
+        MealPlanner.Plan boughtOnlyFast = MealPlanner.generate(90_000, 5, allBought, allBought);
+        for (MealPlanner.Day day : boughtOnlyFast.days) {
+            require(day.isAvailable() && day.lunch.bought && day.dinner.bought && day.totalPrice() <= 90_000,
+                    "Cooking time limit must not block bought-only days");
+        }
+        MealPlanner.Plan tooCheap = MealPlanner.generate(20_000, 30, allHome, allHome);
+        for (MealPlanner.Day day : tooCheap.days) {
+            require(!day.isAvailable() && day.unavailableReason == MealPlanner.UnavailableReason.BUDGET
+                    && day.minimumPrice > 20_000, "20k daily budget must report BUDGET empty state");
+        }
+
+        // Restore preserves valid saved slots and replaces slots that violate budget, time, or bought mode.
+        String[] savedLunch = {
+                "tofu-sandwich", "rice-beef-greens", "rice-ginger-chicken", "egg-sandwich", "", "", ""
+        };
+        String[] savedDinner = {
+                "rice-omelet", "rice-omelet", "tofu-sandwich", "tofu-sandwich", "", "", ""
+        };
+        MealPlanner.Plan restored = MealPlanner.restore(45_000, 15, allHome, allHome, savedLunch, savedDinner);
+        require(restored.days.get(0).lunch.id.equals("tofu-sandwich")
+                && restored.days.get(0).dinner.id.equals("rice-omelet"),
+                "Restore must preserve saved meals that satisfy budget, time and slot");
+        for (int i = 1; i <= 3; i++) {
+            MealPlanner.Day day = restored.days.get(i);
+            require(day.isAvailable() && day.totalPrice() <= 45_000
+                    && !day.lunch.bought && !day.dinner.bought
+                    && day.lunch.minutes <= 15 && day.dinner.minutes <= 15,
+                    "Restore must replace violating saved meals with valid fallback on day " + i);
+        }
+        require(!restored.days.get(1).lunch.id.equals("rice-beef-greens")
+                && !restored.days.get(2).lunch.id.equals("rice-ginger-chicken")
+                && !restored.days.get(3).lunch.id.equals("egg-sandwich"),
+                "Violating saved meals must not survive restore");
+
+        // Swap keeps the other meal fixed, respects constraints, and returns same plan when infeasible.
+        MealPlanner.Day beforeSwap = restored.days.get(0);
+        MealPlanner.Plan swapped = MealPlanner.swap(restored, 0, false);
+        MealPlanner.Day afterSwap = swapped.days.get(0);
+        require(swapped != restored && afterSwap.dinner == beforeSwap.dinner
+                && afterSwap.lunch != beforeSwap.lunch && !afterSwap.lunch.bought
+                && afterSwap.lunch.minutes <= 15 && afterSwap.totalPrice() <= 45_000,
+                "Swap must keep other meal fixed and obey budget, time and slot limits");
+        require(MealPlanner.swap(tooFast, 0, false) == tooFast,
+                "Swap on unavailable day must return original plan");
+        MealPlanner.Plan tight = MealPlanner.generate(32_000, 10, allHome, allHome);
+        require(tight.days.get(0).isAvailable() && MealPlanner.swap(tight, 0, false) == tight,
+                "Swap with no qualifying alternative must return original plan");
+    }
+
+    private static void checkCartBatchValidationAndAtomicity(SharedPreferences prefs) {
+        Market market = new Market(prefs);
+        Pantry pantry = new Pantry(prefs);
+        Recipes.Ingredient riceStock = new Recipes.Ingredient("Gạo", 1, "g");
+        pantry.setAmount(riceStock, 250);
+
+        Market.Product rice = product(market, "Gạo");
+        Market.Product eggs = product(market, "Trứng gà");
+        Market.Product tomato = product(market, "Cà chua");
+
+        // Exact capacity: 97 + 2 = 99 packs succeeds and persists.
+        market.setQuantity(rice.id, 97);
+        int exact = market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(rice.name, rice.packAmount, rice.unit),
+                new Recipes.Ingredient(rice.name, rice.packAmount, rice.unit)));
+        require(exact == 2 && market.quantity(rice.id) == 99,
+                "Batch reaching exact 99-pack capacity must succeed");
+        require(new Market(prefs).quantity(rice.id) == 99, "Exact capacity cart must persist");
+
+        // Overflow at 99 packs must reject whole batch without adding other valid items.
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(eggs.name, 2, eggs.unit),
+                new Recipes.Ingredient(rice.name, 1, rice.unit))),
+                "Overflowing a 99-pack item must reject the entire batch");
+        require(market.quantity(rice.id) == 99 && market.quantity(eggs.id) == 0,
+                "Rejected overflow batch must not mutate any cart line");
+
+        // Reset rice, verify duplicate aggregation before rounding and repeated intentional adds.
+        market.setQuantity(rice.id, 0);
+        int halfRice = rice.packAmount / 2;
+        int combined = market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(rice.name, halfRice, rice.unit),
+                new Recipes.Ingredient(rice.name, rice.packAmount - halfRice, rice.unit),
+                new Recipes.Ingredient(eggs.name, 2, eggs.unit)));
+        require(combined == 2 && market.quantity(rice.id) == 1 && market.quantity(eggs.id) == 1,
+                "Duplicate ingredients in one batch must aggregate before rounding");
+        int repeat = market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(rice.name, halfRice, rice.unit)));
+        require(repeat == 1 && market.quantity(rice.id) == 2 && market.quantity(eggs.id) == 1,
+                "Repeated intentional add must accumulate packs");
+
+        // Atomic rejection for negative, offsetting negative, zero, incompatible unit, unknown product, and >99 overflow.
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient(rice.name, -100, rice.unit))),
+                "Negative ingredient amount must reject batch");
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient(rice.name, 600, rice.unit),
+                new Recipes.Ingredient(rice.name, -500, rice.unit))),
+                "Negative line must not offset valid positive amount");
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient(rice.name, 0, rice.unit))),
+                "Zero ingredient amount must reject batch");
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient(rice.name, 1, "kg"))),
+                "Incompatible unit must reject batch");
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient("Nguyên liệu không tồn tại", 100, "g"))),
+                "Unknown product must reject batch");
+        expectRejected(() -> market.addIngredients(Arrays.asList(
+                new Recipes.Ingredient(tomato.name, 100, tomato.unit),
+                new Recipes.Ingredient(rice.name, 98 * rice.packAmount, rice.unit))),
+                "Total exceeding 99 packs including existing cart must reject batch");
+
+        // Reload both Market and Pantry from SharedPreferences to confirm complete atomicity.
+        Market reloadedMarket = new Market(prefs);
+        require(reloadedMarket.quantity(rice.id) == 2 && reloadedMarket.quantity(eggs.id) == 1
+                && reloadedMarket.quantity(tomato.id) == 0 && reloadedMarket.cart().size() == 2,
+                "Failed batches must leave persisted cart completely unchanged");
+        require(new Pantry(prefs).amount(riceStock) == 250,
+                "Cart operations must never modify pantry stock");
+    }
+
+    private static void expectRejected(Runnable action, String message) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            require(expected.getMessage() != null && !expected.getMessage().trim().isEmpty(),
+                    "Rejected batch must provide user-facing feedback");
+            return;
+        }
+        throw new AssertionError(message);
     }
 
     private static void checkCartAndOrders(SharedPreferences prefs) {

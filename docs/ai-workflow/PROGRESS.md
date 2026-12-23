@@ -6,7 +6,7 @@ Orca local Run run_816f62f7f1ff, branch smartmeal-multi-agent-dev. Initial sourc
 |---|---|---|---|
 | M0 | APPROVED | Codex · audit and docs/ai-workflow including screenshots | e9e7d68, see TEST_REPORT. Start M1. |
 | M1 | APPROVED | Antigravity gemini-4-neon high · task_7938d4fbd5d7 · ctx_240bf26dd284 · 2cf4d63 · persistence, journal and runner | R1 verified, see REVIEW_LOG. |
-| M2 | PENDING | Antigravity requested · pantry and shopping | Wait for M1. |
+| M2 | APPROVED | Antigravity gemini-4-neon high · pantry and shopping | M1 committed at e079fb4. Task task_830edfff8780, dispatch ctx_acb02dc58abc. |
 | M3 | PENDING | Antigravity requested · lifecycle and UI | Wait for M2. |
 | M4 | PENDING | Codex · independent review, regression and local debug delivery | Wait for M3. |
 
@@ -17,3 +17,5 @@ M1 IN_PROGRESS → REVIEW → CHANGES_REQUIRED. Worker finished and released. Ac
 M1-R1 IN_PROGRESS · Orca reopened gemini-4-neon high via task_37b4e525aa23 / ctx_786354c7cebc. No other worker writing. Next verify updated tests, date preservation and filtered output.
 
 M1-R1 IN_PROGRESS → REVIEW → APPROVED at base 2cf4d63 plus reviewed source. Same file set as M1. 17/17 ADB and 17/17 Gradle connected passed. M0 and M1 approved. Next M2 SM03, SM04 and SM07. Gemini weekly remaining 6% at M1 review. No fallback.
+
+M2 IN_PROGRESS → REVIEW → APPROVED. Antigravity gemini-4-neon high, task_830edfff8780 from e079fb4. MainActivity, KitchenScreen, Market, Pantry, PantryScreen and androidTest MarketChecks, PantryChecks. ADB and connected 21/21 each. Three gates approved. Next M3 with a separate Helium worker after Neon released.

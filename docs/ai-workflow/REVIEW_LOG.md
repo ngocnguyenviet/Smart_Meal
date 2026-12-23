@@ -17,3 +17,7 @@ Return M1 to the same worker for scoped correction before M2.
 ## M1-R1 · APPROVED
 
 Reviewed ctx_786354c7cebc against 2cf4d63. Date records now round trip through edits, extreme-date handling is at navigation boundaries. Sign-out removes the active identity immediately with apply and cancels pending requests. No production test wait helper. Filtered reporting reproduced correctly. Accepted SM01, SM02, SM06 and SM09. Activity-level auth rotation remains a final verification scenario. M2 may start.
+
+## M2 · APPROVED
+
+Reviewed ctx_acb02dc58abc from e079fb4. Pantry filters before ranking using actual recipe time, including meals normally bought. One serving's price must fit the per-person daily ceiling. It is a standalone estimate and does not reserve the other meal. Weekly plans still cap combined daily cost. Market validates all rows and capacity before putAll. Distinct selection sets survive nested navigation and Bundle restore. Confirmed SM03, SM04 and SM07 with the actual offline UI and 21 automated cases. The introductory limit text takes too much space at 360 dp. M3 will shorten it without losing scope.

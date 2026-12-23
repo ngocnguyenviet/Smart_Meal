@@ -594,7 +594,7 @@ public final class MainActivity extends Activity {
             case PLUS -> showPlus(content);
             case SETTINGS -> showSettings(content);
             case MARKET -> marketScreen.show(content);
-            case PANTRY -> pantryScreen.show(content);
+            case PANTRY -> pantryScreen.show(content, plan.dailyBudget, plan.maxCookingMinutes);
             case RECIPE -> kitchen.showRecipe(content, recipeFromPantry);
             case SHOPPING -> kitchen.showList(content, plan, selectedDay, dayLabel(weekStart.plusDays(selectedDay)));
             default -> planScreen.show(content, plan, weekStart, selectedDay, profile);
@@ -762,13 +762,23 @@ public final class MainActivity extends Activity {
     }
 
     void addToCart(List<Recipes.Ingredient> items) {
-        int added = market.addIngredients(items);
-        if (added == 0) {
-            message(items.isEmpty() ? "Hãy chọn nguyên liệu cần mua." : "Giỏ đã đủ 99 gói mỗi loại.");
+        if (items == null || items.isEmpty()) {
+            message("Hãy chọn nguyên liệu cần mua.");
             return;
         }
-        openCart();
-        message("Đã thêm " + added + " gói theo quy cách cửa hàng");
+        try {
+            int added = market.addIngredients(items);
+            if (added == 0) {
+                message("Hãy chọn nguyên liệu cần mua.");
+                return;
+            }
+            openCart();
+            message("Đã thêm " + added + " gói theo quy cách cửa hàng");
+        } catch (IllegalArgumentException rejected) {
+            String detail = rejected.getMessage();
+            message(detail == null || detail.trim().isEmpty()
+                    ? "Không thể thêm vào giỏ hàng. Giỏ hàng chưa thay đổi." : detail);
+        }
     }
 
     void openWinMart() {

@@ -142,32 +142,75 @@ public final class Market {
         save();
     }
 
-    /** Combines ingredient requirements before rounding up to whole packs. */
+    /** Prevalidates the entire batch, combines requirements before rounding, and mutates atomically. */
     public int addIngredients(List<Recipes.Ingredient> ingredients) {
-        Map<String, Long> amounts = new LinkedHashMap<>();
-        for (Recipes.Ingredient ingredient : ingredients) {
-            amounts.merge(ingredientId(ingredient), (long) ingredient.amount, Long::sum);
+        if (ingredients == null) {
+            throw new IllegalArgumentException("Danh sách nguyên liệu không hợp lệ.");
+        }
+        if (ingredients.isEmpty()) {
+            return 0;
         }
 
-        int added = 0;
         Map<String, Product> products = selectedInventory();
+        Map<String, Long> amounts = new LinkedHashMap<>();
+        for (Recipes.Ingredient ingredient : ingredients) {
+            if (ingredient == null || ingredient.name == null || ingredient.name.trim().isEmpty()
+                    || ingredient.unit == null || ingredient.unit.trim().isEmpty()) {
+                throw new IllegalArgumentException("Có nguyên liệu không hợp lệ. Giỏ hàng chưa thay đổi.");
+            }
+            if (ingredient.amount <= 0) {
+                throw new IllegalArgumentException("Số lượng " + ingredient.name
+                        + " phải lớn hơn 0. Giỏ hàng chưa thay đổi.");
+            }
+            String id = ingredientId(ingredient);
+            if (!products.containsKey(id)) {
+                if (hasProductNamed(products, ingredient.name)) {
+                    throw new IllegalArgumentException("Đơn vị " + ingredient.unit + " của " + ingredient.name
+                            + " không khớp quy cách cửa hàng. Giỏ hàng chưa thay đổi.");
+                }
+                throw new IllegalArgumentException("Cửa hàng chưa có " + ingredient.name + " ("
+                        + ingredient.unit + "). Giỏ hàng chưa thay đổi.");
+            }
+            Long previous = amounts.get(id);
+            long combined;
+            try {
+                combined = previous == null ? ingredient.amount : Math.addExact(previous, ingredient.amount);
+            } catch (ArithmeticException overflow) {
+                throw new IllegalArgumentException("Số lượng " + ingredient.name
+                        + " vượt giới hạn 99 gói. Giỏ hàng chưa thay đổi.");
+            }
+            amounts.put(id, combined);
+        }
+
+        Map<String, Integer> updated = new LinkedHashMap<>();
+        int added = 0;
         for (Map.Entry<String, Long> amount : amounts.entrySet()) {
             Product product = products.get(amount.getKey());
-            if (product == null) {
-                continue;
-            }
             int current = quantity(product.id);
-            long packs = (amount.getValue() + product.packAmount - 1) / product.packAmount;
-            int increment = (int) Math.min(packs, MAX_QUANTITY - current);
-            if (increment > 0) {
-                quantities.put(product.id, current + increment);
-                added += increment;
+            long packs = (amount.getValue() - 1) / product.packAmount + 1;
+            if (packs > MAX_QUANTITY - current) {
+                throw new IllegalArgumentException(product.name + " vượt giới hạn 99 gói (đang có "
+                        + current + ", cần thêm " + packs + " gói). Giỏ hàng chưa thay đổi.");
             }
+            int increment = (int) packs;
+            updated.put(product.id, current + increment);
+            added += increment;
         }
+
+        quantities.putAll(updated);
         if (added > 0) {
             save();
         }
         return added;
+    }
+
+    private static boolean hasProductNamed(Map<String, Product> products, String name) {
+        for (Product product : products.values()) {
+            if (product.name.equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public long subtotal() {

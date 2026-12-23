@@ -95,14 +95,21 @@ final class Pantry {
     }
 
     List<Match> suggestions(int portions) {
+        return suggestions(portions, Integer.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    List<Match> suggestions(int portions, int maxBudget, int maxMinutes) {
         if (portions < 1) {
             throw new IllegalArgumentException("Portions must be positive");
+        }
+        if (maxBudget < 0 || maxMinutes < 0) {
+            throw new IllegalArgumentException("Budget and cooking limit must be non-negative");
         }
         Map<String, ?> snapshot = prefs.getAll();
         List<Match> matches = new ArrayList<>();
         for (MealPlanner.Meal meal : MealPlanner.catalog()) {
             Recipes.Recipe recipe = Recipes.forMeal(meal);
-            if (recipe == null) {
+            if (recipe == null || recipe.minutes > maxMinutes || meal.price > maxBudget) {
                 continue;
             }
             Match match = match(meal, aggregate(recipe.ingredients, portions), snapshot);

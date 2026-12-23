@@ -2,7 +2,9 @@ package vn.smartmeal.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -17,6 +19,8 @@ final class PantryChecks {
         checkPersistence(context);
         checkMissingAndCart(context);
         checkSuggestions(context);
+        checkSuggestionsWithLimits(context);
+        checkKitchenSelectionIsolation();
     }
 
     static void checkPersistence(Context context) {
@@ -50,6 +54,145 @@ final class PantryChecks {
         SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
         try {
             checkSuggestions(new Pantry(prefs));
+        } finally {
+            prefs.edit().clear().commit();
+            context.deleteSharedPreferences(file);
+        }
+    }
+
+    static void checkSuggestionsWithLimits(Context context) {
+        // 80 g rice at 70,000 đ and 5 minutes must return no recipes; 15 minutes returns only <=15m dishes.
+        withTempPantry(context, pantry -> {
+            Recipes.Ingredient rice = ingredient(pantry.catalog(), "Gạo");
+            pantry.setAmount(rice, 80);
+            require(!pantry.suggestions(1).isEmpty(), "Unbounded rice stock should have suggestions");
+            require(pantry.suggestions(1, 70_000, 5).isEmpty(),
+                    "80 g rice with 5-minute limit must produce empty suggestions");
+
+            List<Pantry.Match> fast = pantry.suggestions(1, 70_000, 15);
+            require(!fast.isEmpty() && fast.size() <= 3, "15-minute limit should allow quick rice dishes");
+            List<String> firstIds = new ArrayList<>();
+            for (Pantry.Match item : fast) {
+                Recipes.Recipe recipe = Recipes.forMeal(item.meal);
+                require(recipe != null && recipe.minutes <= 15 && item.meal.price <= 70_000,
+                        "Every suggestion must satisfy active recipe time and standalone price ceiling");
+                firstIds.add(item.meal.id);
+            }
+            List<Pantry.Match> repeated = pantry.suggestions(1, 70_000, 15);
+            List<String> secondIds = new ArrayList<>();
+            for (Pantry.Match item : repeated) {
+                secondIds.add(item.meal.id);
+            }
+            require(firstIds.equals(secondIds), "Pantry ranking must remain deterministic");
+        });
+
+        // Bought dishes must be filtered by Recipes.Recipe.minutes (not Meal.minutes == 0).
+        withTempPantry(context, pantry -> {
+            pantry.setAmount(ingredient(pantry.catalog(), "Bánh mì"), 1);
+            pantry.setAmount(ingredient(pantry.catalog(), "Trứng gà"), 2);
+            List<Pantry.Match> underTwelve = pantry.suggestions(1, 70_000, 11);
+            for (Pantry.Match item : underTwelve) {
+                require(!item.meal.id.equals("egg-sandwich") && Recipes.forMeal(item.meal).minutes <= 11,
+                        "12-minute bought recipe egg-sandwich must be excluded at 11 minutes");
+            }
+            match(pantry.suggestions(1, 70_000, 12), MealPlanner.findById("egg-sandwich"));
+        });
+
+        withTempPantry(context, pantry -> {
+            pantry.setAmount(ingredient(pantry.catalog(), "Gạo tấm"), 75);
+            pantry.setAmount(ingredient(pantry.catalog(), "Sườn heo"), 170);
+            require(pantry.suggestions(1, 70_000, 30).isEmpty(),
+                    "35-minute bought recipe broken-rice-pork must be excluded at 30 minutes");
+            match(pantry.suggestions(1, 70_000, 35), MealPlanner.findById("broken-rice-pork"));
+        });
+
+        // Standalone single-serving price ceiling: portions scale quantities only, not price ceiling.
+        withTempPantry(context, pantry -> {
+            MealPlanner.Meal beefRice = MealPlanner.findById("rice-beef-greens");
+            for (Recipes.Ingredient item : Recipes.forMeal(beefRice).ingredients) {
+                pantry.setAmount(item, item.amount);
+            }
+            List<Pantry.Match> belowPrice = pantry.suggestions(1, beefRice.price - 1_000, 20);
+            for (Pantry.Match item : belowPrice) {
+                require(!item.meal.id.equals(beefRice.id) && item.meal.price <= beefRice.price - 1_000,
+                        "Dish above standalone price ceiling must be excluded");
+            }
+            Pantry.Match onePortion = match(pantry.suggestions(1, beefRice.price, 20), beefRice);
+            require(onePortion.missing.isEmpty(), "Exact single-serving price ceiling must allow 1 portion");
+            Pantry.Match twoPortions = match(pantry.suggestions(2, beefRice.price, 20), beefRice);
+            require(!twoPortions.missing.isEmpty(),
+                    "Increasing portions scales ingredient quantities only, not standalone price ceiling");
+
+            boolean rejectedBudget = false;
+            try {
+                pantry.suggestions(1, -1, 20);
+            } catch (IllegalArgumentException expected) {
+                rejectedBudget = true;
+            }
+            boolean rejectedMinutes = false;
+            try {
+                pantry.suggestions(1, 70_000, -1);
+            } catch (IllegalArgumentException expected) {
+                rejectedMinutes = true;
+            }
+            require(rejectedBudget && rejectedMinutes, "Negative pantry limits must be rejected");
+        });
+    }
+
+    static void checkKitchenSelectionIsolation() {
+        KitchenScreen.SelectionState state = new KitchenScreen.SelectionState();
+        Recipes.Ingredient riceGrams = new Recipes.Ingredient("Gạo", 120, "g");
+        Recipes.Ingredient riceKg = new Recipes.Ingredient("Gạo", 1, "kg");
+        Recipes.Ingredient scallion = new Recipes.Ingredient("Hành lá", 10, "g");
+
+        // Deselect rice (g) in weekly shopping list; same name with kg stays selected.
+        state.openList();
+        require(state.changeRange(true) && state.entireWeek(), "Switch shopping list to weekly range");
+        state.setSelected(riceGrams, false);
+        require(!state.isSelected(riceGrams) && state.isSelected(riceKg) && state.isSelected(scallion),
+                "Weekly list exclusion must match by name and unit");
+
+        // Opening nested pantry recipe must not clear weekly list exclusions, and recipe selections stay separate.
+        state.openRecipe();
+        require(state.isSelected(riceGrams), "Nested recipe must start with fresh recipe selections");
+        state.setSelected(scallion, false);
+        require(!state.isSelected(scallion), "Recipe exclusion must apply to recipe checklist");
+
+        // Save and restore across Activity recreation while in nested recipe, then return to weekly list.
+        Bundle saved = new Bundle();
+        state.saveState(saved);
+        KitchenScreen.SelectionState restored = new KitchenScreen.SelectionState();
+        restored.restoreState(saved);
+        require(!restored.isSelected(scallion) && restored.isSelected(riceGrams),
+                "Restored nested recipe must keep recipe exclusions");
+
+        restored.setShowingList(true);
+        require(restored.entireWeek() && !restored.isSelected(riceGrams)
+                && restored.isSelected(riceKg) && restored.isSelected(scallion),
+                "Returning to weekly list must preserve weekly exclusions and range across nested recipe and recreation");
+        List<Recipes.Ingredient> remaining = restored.selectedFrom(Arrays.asList(riceGrams, riceKg, scallion));
+        require(remaining.size() == 2 && remaining.contains(riceKg) && remaining.contains(scallion),
+                "Selected list items must omit only excluded name+unit keys");
+
+        // Switching range resets list exclusions while preserving recipe exclusions; openList resets range and list exclusions.
+        require(restored.changeRange(false) && !restored.entireWeek() && restored.isSelected(riceGrams),
+                "Range switch must clear weekly list exclusions");
+        restored.setShowingList(false);
+        require(!restored.isSelected(scallion), "Range switch must not wipe recipe exclusions");
+
+        restored.setShowingList(true);
+        restored.changeRange(true);
+        restored.setSelected(riceGrams, false);
+        restored.openList();
+        require(!restored.entireWeek() && restored.isSelected(riceGrams),
+                "Opening a new shopping list must reset range and clear prior list exclusions");
+    }
+
+    private static void withTempPantry(Context context, java.util.function.Consumer<Pantry> test) {
+        String file = "pantry-check-" + UUID.randomUUID();
+        SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
+        try {
+            test.accept(new Pantry(prefs));
         } finally {
             prefs.edit().clear().commit();
             context.deleteSharedPreferences(file);

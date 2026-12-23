@@ -28,3 +28,10 @@ Saved original debug APK in ignored .gradle/smartmeal-baseline.apk for same-sign
 ## M1-R1 · coordinator recheck
 
 Airplane mode SmartMealQA, boot complete and user unlocked. Build PASS, lint 0 errors, 2 baseline warnings, local unit tests NO-SOURCE. Filtered profiles reported OK (1 test) with no unrelated success messages. Full ADB OK (17 tests) in 29.149 s. Gradle connected suite XML 17 tests, 0 failures/errors/skips. Per-test logcat unavailable to AGP. Includes dates in 1899, extreme LocalDate, mixed entries, malformed storage, auth detach/reattach and logout cancellation.
+
+## M2 · coordinator verification at e079fb4 + worker diff
+
+Build and test APK PASS, lint 0 errors with 2 baseline warnings, testDebugUnitTest NO-SOURCE. ADB 21/21 PASS in 27.287 s. Gradle connected XML 21 tests, 0 failures/errors/skips. AGP still lacks per-case logcat.
+
+- Airplane mode, 80 g rice and 70,000 đ. [5-minute limit](evidence/pantry-limits.png) blocks suggestions. Changed time to 15 via UI, regenerated two 15-minute meals for 40,000 đ. [Suggestions](evidence/pantry-15.png) match time.
+- [Day list](evidence/cart-limit.png) shows 40 g missing from 120 g. Seeded 99 rice packs produced a rejection, count unchanged. Weekly list has 14 meals, 23 items. Deselected rice, opened pantry and a recipe, rotated both ways and returned twice. [Weekly list](evidence/week-return.png) retained 22 selected with rice unchecked. Added 34 packs successfully, rice still at 99. Exact-capacity and unit rejection covered by automated tests.
