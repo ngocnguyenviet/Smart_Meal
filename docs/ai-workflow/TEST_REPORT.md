@@ -45,3 +45,28 @@ Build and test APK PASS, lint 0 errors with 2 baseline warnings, testDebugUnitTe
 ## M3-R1 · coordinator verification
 
 API 34 offline. Build PASS. Lint 0 errors, same three warnings. testDebugUnitTest NO-SOURCE. ADB 23/23 in 36.017 s including a lazy parcel failure reproduced in the test. Gradle connected 23/23 with no skipped or failed tests, per-case logcat warning unchanged. [Five-minute limit](evidence/pantry-final.png) and CTA visible at 360 dp. Searched gao, matched Gạo, Gạo nếp and Gạo tấm. Updated Gạo from 80 g to 125 g, force-stopped and relaunched. Correct single entry after restart. Removed via UI, empty state shown.
+
+## M4 · 65341b936653355e8fd7b8731c3f31fcc2d473d1 · 2026-12-23
+
+The independent reviewer built the same source, ran all 23 tests via ADB and inspected the earlier connected results. The following is the coordinator's separate final pass. Only SmartMealQA was connected.
+
+| Check | Observed result |
+|---|---|
+| Combined offline build, lint and connected with two workers and --rerun-tasks | INTERRUPTED, exit 143. Partial XML with nine tests is inconclusive. Repeated serially. |
+| `./gradlew --offline --max-workers=1 assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug` | Build PASS. JVM tests NO-SOURCE. Lint 0 errors, 3 warnings, Gradle deprecations remain. |
+| `./gradlew --offline --max-workers=1 connectedDebugAndroidTest` | PASS. XML at app/build/outputs/androidTest-results/connected/debug shows 23 tests, 0 failures, errors or skips in 31.509 s. AGP could not collect per-case logcat. |
+| ADB full suite after the upgrade and account checks | PASS. OK (23 tests) in 32.088 s. Six market/recipe/planning/runner, three account, five pantry, seven stability and two interaction cases. These are the same tests as connected. |
+| Final artifact checks | PASS. aapt metadata, apksigner verify (one v2 signer), zipalign -c 4 and unzip -t. Local build, delivery copy and installed base APK have the same SHA-256. See [release record](RELEASE_REPORT.md). |
+
+### Same-signature upgrade and offline UI
+
+1. After connected testing removed its temporary packages, installed the saved e9e7d68 debug APK on the empty API 34 emulator. Created local synthetic account A, completed the 14 setup screens, applied the plan and [logged 1.25 servings](evidence/baseline-account-log.png). Added 80 g of rice, observed 40 g still needed, then added nine packs to the simulated cart.
+2. Stopped the app, hashed each private preferences XML without dumping its contents and used `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Cold launch succeeded. All three XML digests and filenames matched after launch. The selected account, profile, 59,000 đ day plan, 269,000 đ sample basket and [journal](evidence/upgraded-account-log.png) were present. Both APKs used version code 4 and the same debug key. This does not test a public demo signature upgrade.
+3. Cancelled a height change and confirmed 165 cm remained. Applied 166 cm and confirmed persistence after logout and login with immediate landscape/portrait rotations. [Rice](evidence/pantry-after-login.png) and cart present. Swapped lunch on 26 December. Dinner stayed fixed and cost changed from 54,000 to 46,000 đ.
+4. Created synthetic account B and skipped profile setup. [Empty pantry](evidence/second-pantry.png), no journal entries, no filled profile and no cart badge. Signed back into A and checked the [saved swap](evidence/return-to-plan.png), nine packs and 1.25-serving log.
+5. Toggled lunch, pressed Home, stopped only the background synthetic app process and returned via Recents. A new PID displayed [the same draft](evidence/settings-process-restore.png) with identical screenshot bytes. A separate explicit launcher intent started a new Activity over an ADB-created task, so that cold launch was not counted as a restore.
+6. Enabled the AVD camera privacy switch, declined Android's unblock prompt and returned to logging. Restored camera access, opened the emulator camera and cancelled. The 1.25-serving draft remained. SmartMeal itself requests no CAMERA permission. Opening WinMart in airplane mode showed ERR_INTERNET_DISCONNECTED in the browser. Back returned to the demo shop with nine packs. No order or network service was used.
+
+### Limits
+
+No separate JVM suite, physical device, Android 8.x or Android 15+ runtime. Did not reproduce a missing handler or a provider denying read access end to end. The privacy switch check covers device-level blocking. No production signing, clinical validation, live price verification, automatic unit conversion or real purchase. Lint warnings are OldTargetApi, AndroidGradlePluginVersion and ExifInterface. Review the framework EXIF warning on older devices before distribution. The isolated emulator was shut down after testing.

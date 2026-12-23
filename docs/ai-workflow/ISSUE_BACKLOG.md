@@ -17,3 +17,10 @@ Source paths are relative to app/src/main/java/vn/smartmeal/app unless marked an
 | SM11 P2 suspected | Photos · MainActivity | Select large local image and change servings repeatedly. Decoding and encoding run synchronously. | Bound resource use and avoid repeated full decoding. Measure before larger refactoring. |
 | SM12 P3 distribution gate | Images · docs/nguon-anh-*.md | Count 18 ingredients with no confirmed redistribution terms. | Verify rights or replace before public distribution. Local demo only. |
 | SM13 P3 optional | Inventory · PantryScreen, MarketScreen | Catalog provides one base unit per ingredient, no manual unit switching or automatic purchase sync. | Preserve explicit units and manual stock workflow. New conversion rules and automated deductions require a separate product decision. |
+
+## Disposition at 65341b9
+
+- SM01–SM05 closed for the tested scope. See [evidence and test boundaries](TEST_REPORT.md).
+- SM06, SM07 and SM09 verified. SM08 hardened and tested for malformed results, cancellation and device camera blocking. Provider-specific denial and missing handlers still require platform coverage.
+- SM10 improved, with a residual 38 dp day-cell width at 320 dp. SM11 bounds decoding and caches previews. Initial photo processing can still block rendering. Check frame time with large local images before further changes.
+- SM12 remains open for public distribution. SM13 is a separate product decision. No automatic inventory changes were introduced.

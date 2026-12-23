@@ -29,3 +29,11 @@ Reviewed ctx_a8392ad541af (Helium High) from dd00533. SM05, SM10 layout and boun
 ## M3-R1 · APPROVED
 
 Reviewed ctx_78dccffec821 against dd00533 and initial M3 changes. Both extras retrieval and lazy read are inside the same guard. Malformed parcel input, invalid URI and recycled/non-bitmap checks passed. Clipboard failures return false. Inspected updated limits and empty state. SM05, SM08, SM10 and SM11 accepted for local debug. Remaining risks include synchronous initial picker decode and untested OS versions.
+
+## M4-QA independent assessment · APPROVED
+
+Codex gpt-6.3-astra xhigh, task_5d316c996218 / ctx_aee0b8d385fc on 65341b936653355e8fd7b8731c3f31fcc2d473d1. Reviewed e9e7d68..65341b9, tests and all 15 evidence images. No open P0/P1 found. Local debug scope only. Build passed with the same warnings, 23/23 offline device tests in 21.540 s and 23/23 in existing connected XML. Both installed APK hashes and signatures verified. Retain a seven-day strip for now. At 320 dp each calendar target is 38 dp wide, below the desired 48 dp width (SM10 residual). Initial photo decoding still uses the main thread. Coordinator to verify live auth rotation, upgrade and final artifact.
+
+## M4 delivery · APPROVED
+
+Coordinator reviewed the final debug output at 65341b9, distinct from the documentation-only handoff. The interrupted Gradle attempt was superseded by a complete serial build, 23 connected tests and 23 direct ADB checks. Verified three identical preference files after the in-place debug upgrade, two-account UI isolation, immediate rotation after submitting login, restored settings after process recreation and simulated camera blocking. Installed bytes match the local debug APK. No unresolved confirmed P0 or P1. Approval is limited to offline local testing. See [remaining risks](RELEASE_REPORT.md).

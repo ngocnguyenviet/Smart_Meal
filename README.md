@@ -6,6 +6,15 @@ SmartMeal giúp sinh viên và người đi làm bận rộn lên thực đơn m
 
 <img src="docs/demo/thuc-don.png" alt="Thực đơn trong ngày" width="214"> <img src="docs/demo/cong-thuc.png" alt="Công thức" width="214"> <img src="docs/demo/nguyen-lieu.png" alt="Ảnh từng sản phẩm trong mục Đi chợ" width="214">
 
+## Bản sửa đang thử nghiệm
+
+Mã nguồn hiện tại giữ phiên bản 0.4.0 (mã 4) và tên gói `vn.smartmeal.app`. Xem [nhật ký thay đổi](CHANGELOG.md), [kết quả kiểm thử](docs/ai-workflow/TEST_REPORT.md) và [báo cáo nghiệm thu](docs/ai-workflow/RELEASE_REPORT.md) cho bản debug cục bộ. Liên kết tải bên dưới vẫn trỏ tới bản demo đã phát hành trước các sửa đổi này.
+
+- Tuỳ chỉnh giữ dữ liệu đang nhập khi xoay màn hình. Bấm **Cập nhật thực đơn** để lưu. Quay lại để bỏ thay đổi.
+- Gợi ý tủ lạnh dùng thời gian tự nấu của công thức, kể cả món thường mua ngoài. Giá tham khảo mỗi phần được so với ngân sách cả ngày. Khi lập thực đơn, tổng giá hai bữa mới là số được so với ngân sách. Tăng số phần nấu chỉ nhân lượng nguyên liệu.
+- Nếu có mặt hàng vượt 99 gói hoặc sai đơn vị, cả lần thêm bị từ chối. Điều chỉnh số gói hoặc bỏ chọn mặt hàng rồi thử lại. Lựa chọn trong danh sách tuần được giữ riêng khi xem công thức từ tủ lạnh.
+- Nhật ký vẫn hiển thị bữa có món đã rời danh mục. Tổng dinh dưỡng chỉ tính những bữa còn dữ liệu và cho biết khi nào thiếu thông tin.
+
 ## Chạy bản demo
 
 [Tải SmartMeal-demo.apk](https://github.com/ngocnguyenviet/Smart_Meal/releases/download/v0.4.0-demo/SmartMeal-demo.apk) · [Thông tin phiên bản 0.4.0](https://github.com/ngocnguyenviet/Smart_Meal/releases/tag/v0.4.0-demo)
@@ -24,7 +33,7 @@ Bản demo hỗ trợ Android 8.0 trở lên. Các chức năng chính và gian 
 
 **Terminal**
 
-Tại thư mục gốc của dự án, với Android SDK và `adb` đã được cấu hình, chạy các lệnh sau.
+Tại thư mục gốc của dự án, đặt `ANDROID_HOME` trỏ tới Android SDK và thêm `$ANDROID_HOME/platform-tools` vào `PATH`. Dùng máy ảo thử nghiệm riêng. Chỉ cài đè khi ứng dụng đã cài dùng cùng khóa debug. Nếu chữ ký khác, giữ nguyên ứng dụng và chuyển sang máy ảo khác.
 
 ```bash
 ./gradlew assembleDebug
@@ -116,7 +125,9 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w vn.smartmeal.app.test/vn.smartmeal.app.MarketChecks
 ```
 
-Khi thành công, kết quả có dòng `SmartMeal pantry checks passed.` cùng kết quả đạt của các kiểm thử chợ, công thức, tài khoản và hồ sơ.
+Khi chạy toàn bộ, kiểm tra dòng `OK (23 tests)` cùng thông báo `SmartMeal pantry checks passed.`. Có thể thêm `-e class vn.smartmeal.app.InteractionChecks` sau `-w` để chỉ kiểm tra biểu mẫu và ảnh.
+
+Nếu máy ảo thử nghiệm là thiết bị duy nhất trong `adb devices`, có thể chạy `./gradlew --max-workers=2 connectedDebugAndroidTest`. Gradle có thể gỡ ứng dụng sau khi kiểm thử. Chỉ dùng lệnh này trên máy ảo có thể bỏ dữ liệu. Xem kết quả XML trong `app/build/outputs/androidTest-results/connected/debug/`. Tác vụ `testDebugUnitTest` hiện chưa có bài kiểm thử JVM.
 
 ## Ảnh minh họa
 
