@@ -35,3 +35,13 @@ Build and test APK PASS, lint 0 errors with 2 baseline warnings, testDebugUnitTe
 
 - Airplane mode, 80 g rice and 70,000 đ. [5-minute limit](evidence/pantry-limits.png) blocks suggestions. Changed time to 15 via UI, regenerated two 15-minute meals for 40,000 đ. [Suggestions](evidence/pantry-15.png) match time.
 - [Day list](evidence/cart-limit.png) shows 40 g missing from 120 g. Seeded 99 rice packs produced a rejection, count unchanged. Weekly list has 14 meals, 23 items. Deselected rice, opened pantry and a recipe, rotated both ways and returned twice. [Weekly list](evidence/week-return.png) retained 22 selected with rice unchecked. Added 34 packs successfully, rice still at 99. Exact-capacity and unit rejection covered by automated tests.
+
+## M3 initial verification
+
+- Build PASS. Unit tests NO-SOURCE. Lint 0 errors and three warnings including the new platform ExifInterface warning. No AndroidX dependency added. ADB 23/23 in 28.407 s, connected Gradle XML 23 passed, 0 skipped/errors/failures. Per-case logcat unavailable to AGP.
+- Offline API 34. Edited 90,000 to 70,000 and changed two meal modes. [After two rotations](evidence/settings-rotated.png) all edits remained. Back and reopening restored 90,000. Inspected [plan](evidence/plan-320.png) and [settings](evidence/settings-320.png) at 320 dp and 1.3 font scale. Reviewed photo draft at 360 and 600 dp.
+- Cancelled camera at 1.25 servings, retained quantity. Captured synthetic emulator image, changed screen size twice and cancelled photo picker. Preview remained intact. Selected one serving of tofu and saved [photo entry with 445 kcal estimate](evidence/camera-log.png). Simulated camera pixels represent emulator input only. No physical device, no native camera permission request. API 26–27 EXIF and API 35+ keyboard paths not exercised on those versions. Emulator logged ColorBuffer warnings during display changes without visible corruption in reviewed shots.
+
+## M3-R1 · coordinator verification
+
+API 34 offline. Build PASS. Lint 0 errors, same three warnings. testDebugUnitTest NO-SOURCE. ADB 23/23 in 36.017 s including a lazy parcel failure reproduced in the test. Gradle connected 23/23 with no skipped or failed tests, per-case logcat warning unchanged. [Five-minute limit](evidence/pantry-final.png) and CTA visible at 360 dp. Searched gao, matched Gạo, Gạo nếp and Gạo tấm. Updated Gạo from 80 g to 125 g, force-stopped and relaunched. Correct single entry after restart. Removed via UI, empty state shown.

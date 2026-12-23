@@ -81,6 +81,7 @@ public final class MarketChecks extends Instrumentation {
         String accountClass = AccountChecks.class.getName();
         String pantryClass = PantryChecks.class.getName();
         String stabilityClass = StabilityChecks.class.getName();
+        String interactionClass = InteractionChecks.class.getName();
 
         List<TestCase> cases = new ArrayList<>();
         cases.add(new TestCase(marketClass, "recipeCoverage",
@@ -128,6 +129,11 @@ public final class MarketChecks extends Instrumentation {
                 () -> StabilityChecks.checkJournalMixedKnownAndUnknown(context)));
         cases.add(new TestCase(stabilityClass, "journalCorruptedEntriesSkipOnlyDamagedRecords",
                 () -> StabilityChecks.checkJournalCorruptedEntriesSkipped(context)));
+
+        cases.add(new TestCase(interactionClass, "settingsDraftRestoresRawValuesAndIsolatesSessions",
+                InteractionChecks::checkSettingsDraftRestoreAndIsolation));
+        cases.add(new TestCase(interactionClass, "photoUriValidationAndBoundedDecode",
+                () -> InteractionChecks.checkPhotoValidationAndBoundedDecode(context)));
         return cases;
     }
 

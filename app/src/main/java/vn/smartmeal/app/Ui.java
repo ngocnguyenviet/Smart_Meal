@@ -110,7 +110,7 @@ final class Ui {
     TextView button(CharSequence label, int foreground, int background, Runnable click) {
         TextView button = text(label, 14, foreground, true);
         button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(46));
+        button.setMinHeight(dp(48));
         pad(button, 12, 9, 12, 9);
         action(button, background, 13, 0, click);
         return button;

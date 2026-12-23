@@ -228,61 +228,59 @@ final class PantryScreen {
     }
 
     private void showSuggestions(LinearLayout content, boolean hasStock, int maxBudget, int maxMinutes) {
+        List<Pantry.Match> suggestions = pantry.suggestions(portions, maxBudget, maxMinutes);
+        boolean blockedByLimits = suggestions.isEmpty() && hasStock && !pantry.suggestions(portions).isEmpty();
+
         LinearLayout heading = ui.row();
         TextView title = ui.text("Gợi ý món", 20, INK, true);
         ui.heading(title);
         ui.share(heading, title);
-        heading.addView(ui.button("Tuỳ chỉnh", GREEN, SOFT, host::openSettings));
+        if (!blockedByLimits) {
+            heading.addView(ui.button("Tuỳ chỉnh", GREEN, SOFT, host::openSettings));
+        }
         ui.full(content, heading);
-        ui.gap(content, 8);
+        ui.gap(content, 7);
 
         LinearLayout limits = ui.card(WHITE);
-        ui.full(limits, ui.text("Giới hạn đang áp dụng · tối đa " + host.money(maxBudget)
-                + " · " + maxMinutes + " phút/món", 13, INK, true));
-        ui.gap(limits, 5);
-        ui.full(limits, ui.text("So sánh giá tham khảo 1 phần của từng món riêng lẻ với mức trần ngân sách ngày "
-                + "(không giữ phần cho bữa còn lại). Đổi khẩu phần chỉ nhân lượng nguyên liệu.",
+        ui.pad(limits, 12, 9, 12, 9);
+        ui.full(limits, ui.text("Tối đa " + host.money(maxBudget)
+                + "/phần · " + maxMinutes + " phút/món", 13, INK, true));
+        ui.gap(limits, 3);
+        ui.full(limits, ui.text("Giá mỗi phần được so với ngân sách cả ngày. "
+                + "Số phần chỉ thay đổi lượng nguyên liệu.",
                 12, MUTED, false));
         ui.full(content, limits);
-        ui.gap(content, 9);
+        ui.gap(content, 8);
 
         LinearLayout controls = ui.row();
         controls.setBackground(ui.surface(SOFT, 15, 0));
         ui.pad(controls, 12, 4, 4, 4);
         ui.share(controls, ui.text("Khẩu phần", 14, DARK, true));
-        controls.addView(portionButton("−", "Giảm số khẩu phần", -1, portions > 1), ui.dp(44), ui.dp(44));
+        controls.addView(portionButton("−", "Giảm số khẩu phần", -1, portions > 1), ui.dp(48), ui.dp(48));
         TextView value = ui.text(portions + " phần", 14, DARK, true);
         value.setGravity(Gravity.CENTER);
-        controls.addView(value, ui.dp(56), -2);
+        value.setMinWidth(ui.dp(56));
+        controls.addView(value, -2, -2);
         controls.addView(portionButton("+", "Tăng số khẩu phần", 1, portions < MAX_PORTIONS),
-                ui.dp(44), ui.dp(44));
+                ui.dp(48), ui.dp(48));
         ui.full(content, controls);
-        ui.gap(content, 9);
+        ui.gap(content, 8);
 
-        List<Pantry.Match> suggestions = pantry.suggestions(portions, maxBudget, maxMinutes);
         if (suggestions.isEmpty()) {
             LinearLayout empty = ui.card(WHITE);
-            boolean blockedByLimits = hasStock && !pantry.suggestions(portions).isEmpty();
+            ui.pad(empty, 14, 12, 14, 12);
             if (blockedByLimits) {
-                ui.full(empty, ui.text("Chưa có món hợp giới hạn hiện tại", 16, INK, true));
-                ui.gap(empty, 6);
-                ui.full(empty, ui.text("Nguyên liệu trong tủ có món phù hợp, nhưng vượt mức "
-                        + host.money(maxBudget) + "/món hoặc " + maxMinutes + " phút nấu.",
-                        14, MUTED, false));
+                ui.full(empty, ui.text("Chưa có món hợp giới hạn", 16, INK, true));
+                ui.gap(empty, 4);
+                ui.full(empty, ui.text("Có món từ nguyên liệu hiện có nhưng vượt "
+                        + host.money(maxBudget) + "/phần hoặc " + maxMinutes + " phút.",
+                        13, MUTED, false));
                 ui.gap(empty, 10);
-                LinearLayout actions = ui.row();
-                ui.share(actions, ui.button("Chỉnh giới hạn", WHITE, GREEN, host::openSettings));
-                ui.gap(actions, 8);
-                ui.share(actions, ui.button("Thêm nguyên liệu", GREEN, SOFT, this::pickIngredient));
-                ui.full(empty, actions);
+                ui.full(empty, ui.button("Chỉnh giới hạn", WHITE, GREEN, host::openSettings));
             } else {
                 String hint = hasStock ? "Thêm nguyên liệu chính như gạo, thịt, cá hoặc rau để tìm món."
                         : "Thêm nguyên liệu của bạn để tìm món cho " + portions + " phần.";
                 ui.full(empty, ui.text(hint, 14, MUTED, false));
-                if (hasStock) {
-                    ui.gap(empty, 10);
-                    ui.full(empty, ui.button("Thêm nguyên liệu", GREEN, SOFT, this::pickIngredient));
-                }
             }
             ui.full(content, empty);
             return;
@@ -320,8 +318,8 @@ final class PantryScreen {
         ui.full(info, ui.text(coverage + " · " + Recipes.forMeal(match.meal).minutes + " phút", 13, GREEN, true));
         ui.gap(info, 4);
         String priceLabel = match.meal.bought
-                ? "Giá mua tham khảo " + host.money(match.meal.price) + "/phần · tự nấu theo công thức"
-                : "Chi phí nấu tham khảo " + host.money(match.meal.price) + "/phần";
+                ? "Giá mua tham khảo · " + host.money(match.meal.price) + "/phần · có công thức tự nấu"
+                : "Chi phí nấu tham khảo · " + host.money(match.meal.price) + "/phần";
         ui.full(info, ui.text(priceLabel, 12, MUTED, false));
         ui.share(top, info);
         ui.gap(top, 5);

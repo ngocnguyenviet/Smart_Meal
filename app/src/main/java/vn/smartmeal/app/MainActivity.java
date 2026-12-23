@@ -22,12 +22,16 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Insets;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.BadParcelableException;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -68,6 +72,8 @@ public final class MainActivity extends Activity {
     static final int DEFAULT_TIME = 25;
     private static final int TAKE_PHOTO = 101;
     private static final int PICK_PHOTO = 102;
+    static final int MAX_PHOTO_DIMENSION = 1024;
+    static final int MAX_THUMBNAIL_DIMENSION = 256;
     private static final String AUTH = "auth";
     private static final String SETUP = "setup";
     private static final String PROFILE = "profile";
@@ -116,9 +122,12 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private Meal draftMeal;
     private String draftPhoto;
+    private String draftPreviewName;
+    private Bitmap draftPreviewBitmap;
     private LocalDate draftDate;
     private String draftType = TYPES[1];
     private double servings = 1;
+    private SettingsDraft settingsDraft;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -130,7 +139,9 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 35) {
             getWindow().setDecorFitsSystemWindows(false);
             stage.setOnApplyWindowInsetsListener((view, insets) -> {
-                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.ime());
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
                 return WindowInsets.CONSUMED;
             });
@@ -169,6 +180,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        clearDraftPreview();
         if (login != null) {
             login.detach();
         }
@@ -196,8 +208,10 @@ public final class MainActivity extends Activity {
         recipeFromPantry = false;
         draftMeal = null;
         draftPhoto = null;
+        clearDraftPreview();
         draftType = TYPES[1];
         servings = 1;
+        settingsDraft = null;
         planScreen = new PlanScreen(this, ui);
         pantry = new Pantry(prefs);
         pantryScreen = new PantryScreen(this, ui, pantry);
@@ -223,6 +237,7 @@ public final class MainActivity extends Activity {
         page = state.getString("page", page);
         if (AUTH.equals(page)) login.restore(state);
         if (SETUP.equals(page)) setup.restore(state);
+        settingsDraft = SETTINGS.equals(page) ? SettingsDraft.restore(state, sessionId()) : null;
         listFromMarket = state.getBoolean("list_from_market");
         pantryReturnPage = state.getString("pantry_return_page", PLAN);
         recipeFromPantry = state.getBoolean("recipe_from_pantry");
@@ -251,6 +266,9 @@ public final class MainActivity extends Activity {
         state.putString("page", page);
         if (AUTH.equals(page)) login.save(state);
         if (SETUP.equals(page)) setup.save(state);
+        if (SETTINGS.equals(page) && settingsDraft != null) {
+            settingsDraft.save(state, sessionId());
+        }
         state.putBoolean("list_from_market", listFromMarket);
         state.putString("pantry_return_page", pantryReturnPage);
         state.putBoolean("recipe_from_pantry", recipeFromPantry);
@@ -531,6 +549,9 @@ public final class MainActivity extends Activity {
     }
 
     private void navigate(String target) {
+        if (!SETTINGS.equals(target)) {
+            settingsDraft = null;
+        }
         int from = tabIndex(page);
         int to = tabIndex(target);
         boolean back = PLAN.equals(target) || PROFILE.equals(target) && (PLUS.equals(page) || SETUP.equals(page));
@@ -612,30 +633,45 @@ public final class MainActivity extends Activity {
         direction = 0;
     }
 
+    boolean isCompactLayout() {
+        return getResources().getConfiguration().screenWidthDp < 360
+                || getResources().getConfiguration().fontScale > 1.1f;
+    }
+
     private View header() {
+        boolean compact = isCompactLayout();
         LinearLayout header = ui.row();
-        ui.pad(header, 18, 6, 18, 7);
+        ui.pad(header, compact ? 12 : 18, 6, compact ? 12 : 18, 7);
         boolean nested = PLUS.equals(page) || RECIPE.equals(page) || SHOPPING.equals(page)
                 || PANTRY.equals(page) || SETTINGS.equals(page)
                 || (MARKET.equals(page) && !marketScreen.atStore());
         if (nested) {
             header.addView(iconButton(Symbol.CHEVRON_LEFT, "Quay lại", this::onBackPressed),
-                    ui.dp(42), ui.dp(44));
+                    ui.dp(48), ui.dp(48));
         } else {
+            int markSize = compact ? 32 : 36;
             FrameLayout mark = new FrameLayout(this);
-            mark.setBackground(ui.surface(GREEN, 12, 0));
+            mark.setBackground(ui.surface(GREEN, compact ? 10 : 12, 0));
             mark.addView(ui.icon(Symbol.LEAF, WHITE), new FrameLayout.LayoutParams(
-                    ui.dp(22), ui.dp(22), Gravity.CENTER));
-            header.addView(mark, ui.dp(36), ui.dp(36));
-            ui.gap(header, 9);
+                    ui.dp(20), ui.dp(20), Gravity.CENTER));
+            header.addView(mark, ui.dp(markSize), ui.dp(markSize));
+            ui.gap(header, compact ? 7 : 9);
         }
-        ui.share(header, ui.text("SmartMeal", 21, INK, true));
+        TextView brand = ui.text("SmartMeal", compact ? 17 : 21, INK, true);
+        brand.setMaxLines(1);
+        brand.setEllipsize(TextUtils.TruncateAt.END);
+        ui.share(header, brand);
         if (MARKET.equals(page) && marketScreen.atStore()) {
             header.addView(marketScreen.cartButton());
         }
         if (PLAN.equals(page)) {
-            header.addView(ui.button("Tuỳ chỉnh", GREEN, SOFT, this::openSettings));
-            ui.gap(header, 5);
+            TextView settings = ui.button("Tuỳ chỉnh", GREEN, SOFT, this::openSettings);
+            if (compact) {
+                ui.pad(settings, 9, 8, 9, 8);
+            }
+            settings.setMaxLines(1);
+            header.addView(settings);
+            ui.gap(header, compact ? 2 : 5);
         }
         if (PLAN.equals(page) || RECIPE.equals(page) || SHOPPING.equals(page)) {
             int count = 0;
@@ -645,8 +681,8 @@ public final class MainActivity extends Activity {
             LinearLayout cart = ui.row();
             ui.action(cart, BACK, 12, 0, this::openCart);
             cart.setGravity(Gravity.CENTER);
-            cart.setMinimumWidth(ui.dp(42));
-            cart.setMinimumHeight(ui.dp(44));
+            cart.setMinimumWidth(ui.dp(48));
+            cart.setMinimumHeight(ui.dp(48));
             ui.iconInto(cart, Symbol.BAG, GREEN, 23);
             if (count > 0) {
                 ui.gap(cart, 3);
@@ -700,6 +736,7 @@ public final class MainActivity extends Activity {
     }
 
     void openSettings() {
+        settingsDraft = SettingsDraft.fromPlan(plan);
         navigate(SETTINGS);
     }
 
@@ -790,12 +827,26 @@ public final class MainActivity extends Activity {
                 + Uri.encode("siêu thị và cửa hàng tạp hóa gần đây"));
     }
 
+    boolean copyToClipboard(String label, CharSequence text) {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null) {
+            return false;
+        }
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text));
+            return true;
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException denied) {
+            return false;
+        }
+    }
+
     private void openLink(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (ActivityNotFoundException unavailable) {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SmartMeal", url));
-            message("Máy chưa có trình duyệt. Đã sao chép liên kết.");
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+            boolean copied = copyToClipboard("SmartMeal", url);
+            message(copied ? "Không mở được liên kết. Đã sao chép đường dẫn."
+                    : "Không mở được liên kết trên thiết bị này.");
         }
     }
 
@@ -819,11 +870,34 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings(LinearLayout content) {
+        if (settingsDraft == null) {
+            settingsDraft = SettingsDraft.fromPlan(plan);
+        }
+        SettingsDraft draft = settingsDraft;
+        boolean compact = isCompactLayout();
         sectionTitle(content, "Tuỳ chỉnh thực đơn", "Ngân sách áp dụng cho bữa trưa và tối của một người.");
         LinearLayout limits = ui.card(WHITE);
-        EditText budget = numberField(limits, "Ngân sách mỗi ngày (đ)", plan.dailyBudget);
+        EditText budget = numberField(limits, "Ngân sách mỗi ngày (đ)", draft.budgetText);
+        budget.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (settingsDraft == draft) {
+                    draft.budgetText = s.toString();
+                }
+            }
+        });
         ui.gap(limits, 13);
-        EditText minutes = numberField(limits, "Thời gian nấu tối đa (phút/món)", plan.maxCookingMinutes);
+        EditText minutes = numberField(limits, "Thời gian nấu tối đa (phút/món)", draft.minutesText);
+        minutes.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (settingsDraft == draft) {
+                    draft.minutesText = s.toString();
+                }
+            }
+        });
         ui.full(content, limits);
         ui.gap(content, 18);
         ui.full(content, ui.text("Lịch ăn trong tuần", 20, INK, true));
@@ -831,39 +905,58 @@ public final class MainActivity extends Activity {
         ui.full(content, ui.text("Chạm vào từng bữa để đổi giữa tự nấu và ăn ngoài.", 13, MUTED, false));
         ui.gap(content, 11);
 
-        boolean[] lunch = new boolean[WEEK];
-        boolean[] dinner = new boolean[WEEK];
         for (int i = 0; i < WEEK; i++) {
             int index = i;
-            Day day = plan.days.get(i);
-            lunch[i] = day.lunchBought;
-            dinner[i] = day.dinnerBought;
-            LinearLayout row = ui.row();
-            ui.pad(row, 10, 5, 7, 5);
-            row.setBackground(ui.surface(WHITE, 12, BORDER));
-            ui.share(row, ui.text(dayLabel(weekStart.plusDays(i)), 13, INK, true));
-            row.addView(modeButton("Trưa", lunch, index));
-            ui.gap(row, 5);
-            row.addView(modeButton("Tối", dinner, index));
-            ui.full(content, row);
+            if (compact) {
+                LinearLayout row = ui.col();
+                ui.pad(row, 10, 8, 10, 8);
+                row.setBackground(ui.surface(WHITE, 12, BORDER));
+                ui.full(row, ui.text(dayLabel(weekStart.plusDays(i)), 14, INK, true));
+                ui.gap(row, 7);
+                LinearLayout buttons = ui.row();
+                ui.share(buttons, modeButton("Trưa", draft.lunchBought, index));
+                ui.gap(buttons, 8);
+                ui.share(buttons, modeButton("Tối", draft.dinnerBought, index));
+                ui.full(row, buttons);
+                ui.full(content, row);
+            } else {
+                LinearLayout row = ui.row();
+                ui.pad(row, 10, 6, 7, 6);
+                row.setBackground(ui.surface(WHITE, 12, BORDER));
+                ui.share(row, ui.text(dayLabel(weekStart.plusDays(i)), 13, INK, true));
+                row.addView(modeButton("Trưa", draft.lunchBought, index));
+                ui.gap(row, 5);
+                row.addView(modeButton("Tối", draft.dinnerBought, index));
+                ui.full(content, row);
+            }
             ui.gap(content, 6);
         }
         ui.gap(content, 6);
-        ui.full(content, ui.button("Cập nhật thực đơn", WHITE, GREEN, () -> {
-            int newBudget = readNumber(budget, MIN_BUDGET, MAX_BUDGET, "Nhập từ 1.000 đến 2.000.000 đ");
-            int newMinutes = readNumber(minutes, MIN_TIME, MAX_TIME, "Nhập từ 5 đến 240 phút");
-            if (newBudget < 0 || newMinutes < 0) {
-                return;
-            }
-            plan = MealPlanner.generate(newBudget, newMinutes, lunch, dinner, profile, weekStart);
-            savePlan();
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(budget.getWindowToken(), 0);
-            navigate(PLAN);
-            message("Đã cập nhật thực đơn");
-        }));
+        ui.full(content, ui.button("Cập nhật thực đơn", WHITE, GREEN, () -> applySettings(draft, budget, minutes)));
     }
 
-    private EditText numberField(LinearLayout parent, String label, int value) {
+    private void applySettings(SettingsDraft draft, EditText budget, EditText minutes) {
+        if (!SETTINGS.equals(page) || settingsDraft != draft) {
+            return;
+        }
+        int newBudget = readNumber(budget, MIN_BUDGET, MAX_BUDGET, "Nhập từ 1.000 đến 2.000.000 đ");
+        int newMinutes = readNumber(minutes, MIN_TIME, MAX_TIME, "Nhập từ 5 đến 240 phút");
+        if (newBudget < 0 || newMinutes < 0) {
+            return;
+        }
+        settingsDraft = null;
+        plan = MealPlanner.generate(newBudget, newMinutes, draft.lunchCopy(), draft.dinnerCopy(),
+                profile, weekStart);
+        savePlan();
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(budget.getWindowToken(), 0);
+        }
+        navigate(PLAN);
+        message("Đã cập nhật thực đơn");
+    }
+
+    private EditText numberField(LinearLayout parent, String label, String value) {
         ui.full(parent, ui.text(label, 13, MUTED, true));
         EditText field = new EditText(this);
         field.setSingleLine(true);
@@ -871,7 +964,7 @@ public final class MainActivity extends Activity {
         field.setTextColor(INK);
         field.setContentDescription(label);
         field.setInputType(InputType.TYPE_CLASS_NUMBER);
-        field.setText(String.format(VI, "%d", value));
+        field.setText(value == null ? "" : value);
         ui.full(parent, field);
         return field;
     }
@@ -893,8 +986,9 @@ public final class MainActivity extends Activity {
     private TextView modeButton(String slot, boolean[] values, int index) {
         TextView button = ui.text("", 12, GREEN, true);
         button.setGravity(Gravity.CENTER);
-        button.setMinHeight(ui.dp(44));
-        ui.pad(button, 7, 7, 7, 7);
+        button.setMinHeight(ui.dp(48));
+        button.setMaxLines(2);
+        ui.pad(button, 8, 8, 8, 8);
         updateModeButton(button, slot, values, index);
         return button;
     }
@@ -909,13 +1003,80 @@ public final class MainActivity extends Activity {
         });
     }
 
+    static final class SettingsDraft {
+        private static final String KEY_SESSION = "settings_draft_session";
+        private static final String KEY_BUDGET = "settings_draft_budget";
+        private static final String KEY_MINUTES = "settings_draft_minutes";
+        private static final String KEY_LUNCH = "settings_draft_lunch";
+        private static final String KEY_DINNER = "settings_draft_dinner";
+
+        String budgetText;
+        String minutesText;
+        final boolean[] lunchBought;
+        final boolean[] dinnerBought;
+
+        SettingsDraft(String budgetText, String minutesText, boolean[] lunchBought, boolean[] dinnerBought) {
+            this.budgetText = budgetText == null ? "" : budgetText;
+            this.minutesText = minutesText == null ? "" : minutesText;
+            this.lunchBought = copyMask(lunchBought);
+            this.dinnerBought = copyMask(dinnerBought);
+        }
+
+        static SettingsDraft fromPlan(MealPlanner.Plan source) {
+            boolean[] lunch = new boolean[WEEK];
+            boolean[] dinner = new boolean[WEEK];
+            for (int i = 0; i < Math.min(source.days.size(), WEEK); i++) {
+                Day day = source.days.get(i);
+                lunch[i] = day.lunchBought;
+                dinner[i] = day.dinnerBought;
+            }
+            return new SettingsDraft(String.format(VI, "%d", source.dailyBudget),
+                    String.format(VI, "%d", source.maxCookingMinutes), lunch, dinner);
+        }
+
+        boolean[] lunchCopy() {
+            return copyMask(lunchBought);
+        }
+
+        boolean[] dinnerCopy() {
+            return copyMask(dinnerBought);
+        }
+
+        void save(Bundle out, String sessionId) {
+            out.putString(KEY_SESSION, sessionId);
+            out.putString(KEY_BUDGET, budgetText);
+            out.putString(KEY_MINUTES, minutesText);
+            out.putBooleanArray(KEY_LUNCH, copyMask(lunchBought));
+            out.putBooleanArray(KEY_DINNER, copyMask(dinnerBought));
+        }
+
+        static SettingsDraft restore(Bundle state, String sessionId) {
+            if (state == null || sessionId == null || !sessionId.equals(state.getString(KEY_SESSION))) {
+                return null;
+            }
+            if (!state.containsKey(KEY_BUDGET) || !state.containsKey(KEY_MINUTES)) {
+                return null;
+            }
+            return new SettingsDraft(
+                    state.getString(KEY_BUDGET, ""),
+                    state.getString(KEY_MINUTES, ""),
+                    state.getBooleanArray(KEY_LUNCH),
+                    state.getBooleanArray(KEY_DINNER));
+        }
+
+        private static boolean[] copyMask(boolean[] source) {
+            boolean[] copy = new boolean[WEEK];
+            if (source != null) {
+                System.arraycopy(source, 0, copy, 0, Math.min(source.length, WEEK));
+            }
+            return copy;
+        }
+    }
+
     private void showLog(LinearLayout content) {
         sectionTitle(content, "Ghi bữa ăn", "Chụp ảnh nếu muốn, rồi chọn món và khẩu phần.");
         LinearLayout photos = ui.card(WHITE);
-        Bitmap preview = draftPhoto == null ? null : BitmapFactory.decodeFile(new File(getCacheDir(), draftPhoto).getPath());
-        if (preview == null) {
-            clearDraftPhoto();
-        }
+        Bitmap preview = draftPreview();
         if (preview != null) {
             ImageView image = mealPhoto(preview, "Ảnh bữa ăn");
             photos.addView(image, new LinearLayout.LayoutParams(-1, ui.dp(162)));
@@ -962,12 +1123,15 @@ public final class MainActivity extends Activity {
         LinearLayout quantity = ui.row();
         ui.share(quantity, ui.text("Số phần", 15, INK, true));
         TextView less = ui.button("−", GREEN, BACK, () -> changeServing(-0.25));
+        less.setMinWidth(ui.dp(48));
         less.setContentDescription("Giảm khẩu phần");
         quantity.addView(less);
         TextView amount = ui.text(decimals.format(servings), 17, INK, true);
         amount.setGravity(Gravity.CENTER);
-        quantity.addView(amount, ui.dp(48), -2);
+        amount.setMinWidth(ui.dp(48));
+        quantity.addView(amount, -2, -2);
         TextView more = ui.button("+", GREEN, SOFT, () -> changeServing(0.25));
+        more.setMinWidth(ui.dp(48));
         more.setContentDescription("Tăng khẩu phần");
         quantity.addView(more);
         ui.full(portions, quantity);
@@ -1073,8 +1237,8 @@ public final class MainActivity extends Activity {
     private void takePhoto() {
         try {
             startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), TAKE_PHOTO);
-        } catch (ActivityNotFoundException unavailable) {
-            message("Thiết bị chưa có ứng dụng camera. Bạn có thể chọn ảnh có sẵn.");
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+            message("Không mở được camera. Bạn có thể chọn ảnh có sẵn hoặc ghi món thủ công.");
         }
     }
 
@@ -1085,8 +1249,8 @@ public final class MainActivity extends Activity {
         intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         try {
             startActivityForResult(intent, PICK_PHOTO);
-        } catch (ActivityNotFoundException unavailable) {
-            message("Thiết bị chưa có ứng dụng chọn ảnh.");
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+            message("Không mở được ứng dụng chọn ảnh. Bạn có thể ghi món thủ công.");
         }
     }
 
@@ -1103,48 +1267,250 @@ public final class MainActivity extends Activity {
         try {
             Bitmap bitmap;
             if (request == TAKE_PHOTO) {
-                Bundle extras = data.getExtras();
-                Object photo = extras == null ? null : extras.get("data");
-                bitmap = photo instanceof Bitmap ? (Bitmap) photo : null;
+                Bitmap raw = readCameraThumbnail(data);
+                if (raw == null) {
+                    message("Chưa đọc được ảnh từ camera. Hãy thử lại hoặc ghi món thủ công.");
+                    return;
+                }
+                bitmap = transformPhoto(raw, ExifInterface.ORIENTATION_NORMAL, MAX_PHOTO_DIMENSION, false);
             } else {
-                bitmap = decodeSelectedPhoto(data.getData());
+                Uri uri = data.getData();
+                if (!isAllowedGalleryUri(uri)) {
+                    message("Chỉ hỗ trợ chọn ảnh nội bộ từ ứng dụng ảnh. Hãy thử ảnh khác.");
+                    return;
+                }
+                bitmap = decodeSelectedPhoto(uri);
             }
-            if (bitmap == null) {
+            if (bitmap == null || bitmap.isRecycled() || bitmap.getWidth() <= 0 || bitmap.getHeight() <= 0) {
                 message("Chưa đọc được ảnh. Hãy thử ảnh khác.");
                 return;
             }
             stagePhoto(bitmap);
             refresh();
-        } catch (IOException | SecurityException | IllegalArgumentException failure) {
-            message("Không thể mở hoặc lưu ảnh. Hãy thử lại.");
+        } catch (IOException | SecurityException | IllegalArgumentException
+                 | IllegalStateException | OutOfMemoryError failure) {
+            message("Không thể mở hoặc lưu ảnh. Hãy thử lại hoặc ghi món thủ công.");
+        }
+    }
+
+    static Bitmap readCameraThumbnail(Intent data) {
+        if (data == null) {
+            return null;
+        }
+        Object photo;
+        try {
+            Bundle extras = data.getExtras();
+            photo = extras == null ? null : extras.get("data");
+        } catch (BadParcelableException malformed) {
+            return null;
+        }
+        if (!(photo instanceof Bitmap raw) || raw.isRecycled()
+                || raw.getWidth() <= 0 || raw.getHeight() <= 0) {
+            return null;
+        }
+        return raw;
+    }
+
+    static boolean isContentScheme(String scheme) {
+        return "content".equalsIgnoreCase(scheme);
+    }
+
+    static boolean isAllowedGalleryUri(Uri uri) {
+        if (uri == null || !isContentScheme(uri.getScheme())) {
+            return false;
+        }
+        String authority = uri.getAuthority();
+        return authority != null && !authority.trim().isEmpty();
+    }
+
+    static int computeSampleSize(int width, int height, int maxDimension) {
+        if (width <= 0 || height <= 0 || maxDimension <= 0) {
+            return 1;
+        }
+        int longest = Math.max(width, height);
+        int sample = 1;
+        while (longest / sample > maxDimension) {
+            sample *= 2;
+        }
+        return sample;
+    }
+
+    static float computeScale(int width, int height, int maxDimension) {
+        int longest = Math.max(width, height);
+        if (longest <= 0 || maxDimension <= 0 || longest <= maxDimension) {
+            return 1f;
+        }
+        return (float) maxDimension / (float) longest;
+    }
+
+    static int readExifOrientation(InputStream input) {
+        if (input == null) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+        try {
+            ExifInterface exif = new ExifInterface(input);
+            return exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (IOException | RuntimeException ignored) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+    }
+
+    static int readExifOrientation(String path) {
+        if (path == null || path.isEmpty()) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+        try {
+            ExifInterface exif = new ExifInterface(path);
+            return exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (IOException | RuntimeException ignored) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+    }
+
+    static Matrix exifMatrix(int orientation) {
+        Matrix matrix = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f);
+            case ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f);
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.setRotate(180f);
+                matrix.postScale(-1f, 1f);
+            }
+            case ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.setRotate(90f);
+                matrix.postScale(-1f, 1f);
+            }
+            case ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f);
+            case ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.setRotate(-90f);
+                matrix.postScale(-1f, 1f);
+            }
+            case ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f);
+            default -> {
+                return null;
+            }
+        }
+        return matrix;
+    }
+
+    static Bitmap transformPhoto(Bitmap source, int orientation, int maxDimension, boolean recycleSource) {
+        if (source == null || source.isRecycled()) {
+            return null;
+        }
+        Matrix matrix = exifMatrix(orientation);
+        float scale = computeScale(source.getWidth(), source.getHeight(), maxDimension);
+        if (matrix == null && scale >= 1f) {
+            return source;
+        }
+        if (matrix == null) {
+            matrix = new Matrix();
+        }
+        if (scale < 1f) {
+            matrix.postScale(scale, scale);
+        }
+        Bitmap transformed = Bitmap.createBitmap(
+                source, 0, 0, source.getWidth(), source.getHeight(), matrix, true);
+        if (recycleSource && transformed != source) {
+            source.recycle();
+        }
+        return transformed;
+    }
+
+    static Bitmap decodeFileBounded(File file, int maxDimension) {
+        if (file == null || !file.isFile() || maxDimension <= 0) {
+            return null;
+        }
+        try {
+            String path = file.getPath();
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, options);
+            if (options.outWidth <= 0 || options.outHeight <= 0) {
+                return null;
+            }
+            int orientation = readExifOrientation(path);
+            options.inJustDecodeBounds = false;
+            options.inSampleSize = computeSampleSize(options.outWidth, options.outHeight, maxDimension);
+            Bitmap decoded = BitmapFactory.decodeFile(path, options);
+            if (decoded == null) {
+                return null;
+            }
+            return transformPhoto(decoded, orientation, maxDimension, true);
+        } catch (IllegalArgumentException | OutOfMemoryError failure) {
+            return null;
         }
     }
 
     private Bitmap decodeSelectedPhoto(Uri uri) throws IOException {
-        if (uri == null) {
+        if (!isAllowedGalleryUri(uri)) {
             return null;
         }
         if (Build.VERSION.SDK_INT >= 28) {
-            android.graphics.ImageDecoder.Source source = android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
-            return android.graphics.ImageDecoder.decodeBitmap(source, (decoder, info, ignored) -> {
-                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                decoder.setTargetSampleSize(Math.max(1, (longest + 1023) / 1024));
+            android.graphics.ImageDecoder.Source source =
+                    android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
+            Bitmap decoded = android.graphics.ImageDecoder.decodeBitmap(source, (decoder, info, ignored) -> {
+                int sample = computeSampleSize(info.getSize().getWidth(), info.getSize().getHeight(),
+                        MAX_PHOTO_DIMENSION);
+                decoder.setTargetSampleSize(sample);
                 decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
             });
+            return decoded == null ? null : transformPhoto(decoded, ExifInterface.ORIENTATION_NORMAL,
+                    MAX_PHOTO_DIMENSION, true);
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                return null;
+            }
             BitmapFactory.decodeStream(input, null, options);
         }
-        options.inJustDecodeBounds = false;
-        options.inSampleSize = 1;
-        while (Math.max(options.outHeight, options.outWidth) / options.inSampleSize > 1024) {
-            options.inSampleSize *= 2;
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            return null;
         }
+        int orientation;
         try (InputStream input = getContentResolver().openInputStream(uri)) {
-            return BitmapFactory.decodeStream(input, null, options);
+            orientation = readExifOrientation(input);
+        } catch (IOException ignored) {
+            orientation = ExifInterface.ORIENTATION_NORMAL;
         }
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = computeSampleSize(options.outWidth, options.outHeight, MAX_PHOTO_DIMENSION);
+        Bitmap decoded;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                return null;
+            }
+            decoded = BitmapFactory.decodeStream(input, null, options);
+        }
+        if (decoded == null) {
+            return null;
+        }
+        return transformPhoto(decoded, orientation, MAX_PHOTO_DIMENSION, true);
+    }
+
+    private Bitmap draftPreview() {
+        if (draftPhoto == null) {
+            clearDraftPreview();
+            return null;
+        }
+        if (draftPhoto.equals(draftPreviewName) && draftPreviewBitmap != null && !draftPreviewBitmap.isRecycled()) {
+            return draftPreviewBitmap;
+        }
+        clearDraftPreview();
+        Bitmap decoded = decodeFileBounded(new File(getCacheDir(), draftPhoto), MAX_PHOTO_DIMENSION);
+        if (decoded == null) {
+            clearDraftPhoto();
+            return null;
+        }
+        draftPreviewName = draftPhoto;
+        draftPreviewBitmap = decoded;
+        return decoded;
+    }
+
+    private void clearDraftPreview() {
+        draftPreviewName = null;
+        draftPreviewBitmap = null;
     }
 
     private void stagePhoto(Bitmap image) throws IOException {
@@ -1162,6 +1528,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clearDraftPhoto() {
+        clearDraftPreview();
         if (draftPhoto != null) {
             new File(getCacheDir(), draftPhoto).delete();
             draftPhoto = null;
@@ -1215,16 +1582,16 @@ public final class MainActivity extends Activity {
         controls.addView(iconButton(Symbol.CHEVRON_LEFT, "Ngày trước", () -> {
             journalDate = stepDay(journalDate, -1);
             refresh();
-        }), ui.dp(45), ui.dp(45));
+        }), ui.dp(48), ui.dp(48));
         TextView date = ui.text(dayLabel(journalDate), 17, INK, true);
         date.setGravity(Gravity.CENTER);
         ui.action(date, WHITE, 11, 0, this::pickJournalDate);
-        date.setMinHeight(ui.dp(45));
+        date.setMinHeight(ui.dp(48));
         ui.share(controls, date);
         controls.addView(iconButton(Symbol.CHEVRON_RIGHT, "Ngày sau", () -> {
             journalDate = stepDay(journalDate, 1);
             refresh();
-        }), ui.dp(45), ui.dp(45));
+        }), ui.dp(48), ui.dp(48));
         ui.full(day, controls);
         ui.full(content, day);
         ui.gap(content, 11);
@@ -1307,9 +1674,7 @@ public final class MainActivity extends Activity {
         LinearLayout item = ui.row();
         String title = meal == null ? "Món không còn trong danh mục" : meal.name;
         if (entry.photoFileName != null) {
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = 4;
-            Bitmap thumbnail = BitmapFactory.decodeFile(journalPhoto(entry.photoFileName).getPath(), options);
+            Bitmap thumbnail = decodeFileBounded(journalPhoto(entry.photoFileName), MAX_THUMBNAIL_DIMENSION);
             if (thumbnail != null) {
                 item.addView(mealPhoto(thumbnail, "Ảnh " + title), ui.dp(55), ui.dp(55));
                 ui.gap(item, 10);

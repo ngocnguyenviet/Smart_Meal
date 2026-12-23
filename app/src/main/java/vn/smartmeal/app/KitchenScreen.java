@@ -2,8 +2,7 @@ package vn.smartmeal.app;
 
 import static vn.smartmeal.app.Ui.*;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -119,7 +118,8 @@ final class KitchenScreen {
         header.addView(portionControl(-1));
         TextView count = ui.text(portions + " phần", 15, INK, true);
         count.setGravity(Gravity.CENTER);
-        header.addView(count, ui.dp(66), -2);
+        count.setMinWidth(ui.dp(66));
+        header.addView(count, -2, -2);
         header.addView(portionControl(1));
         ui.full(content, header);
         List<Ingredient> recipeAmounts = new ArrayList<>();
@@ -189,7 +189,7 @@ final class KitchenScreen {
             host.refresh();
         });
         button.setContentDescription(delta < 0 ? "Giảm số phần nấu" : "Tăng số phần nấu");
-        button.setMinWidth(ui.dp(42));
+        button.setMinWidth(ui.dp(48));
         button.setTextSize(18);
         button.setEnabled(delta < 0 ? portions > 1 : portions < 8);
         button.setAlpha(button.isEnabled() ? 1f : 0.45f);
@@ -262,7 +262,7 @@ final class KitchenScreen {
             check.setText(item.name);
             check.setTextColor(INK);
             check.setTextSize(15);
-            check.setMinHeight(ui.dp(47));
+            check.setMinHeight(ui.dp(48));
             check.setChecked(selection.isSelected(item));
             check.setOnCheckedChangeListener((view, selected) -> {
                 selection.setSelected(item, selected);
@@ -307,11 +307,17 @@ final class KitchenScreen {
             Intent intent = new Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, text.toString());
-            host.startActivity(Intent.createChooser(intent, "Chia sẻ danh sách đi chợ"));
+            try {
+                host.startActivity(Intent.createChooser(intent, "Chia sẻ danh sách đi chợ"));
+            } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+                boolean copied = host.copyToClipboard("SmartMeal", text);
+                host.message(copied ? "Không mở được chia sẻ. Đã sao chép danh sách."
+                        : "Không mở được ứng dụng chia sẻ.");
+            }
             return;
         }
-        host.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SmartMeal", text));
-        host.message("Đã sao chép danh sách");
+        boolean copied = host.copyToClipboard("SmartMeal", text);
+        host.message(copied ? "Đã sao chép danh sách" : "Không thể sao chép danh sách.");
     }
 
     View footer() {

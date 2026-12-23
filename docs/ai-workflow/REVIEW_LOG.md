@@ -21,3 +21,11 @@ Reviewed ctx_786354c7cebc against 2cf4d63. Date records now round trip through e
 ## M2 · APPROVED
 
 Reviewed ctx_acb02dc58abc from e079fb4. Pantry filters before ranking using actual recipe time, including meals normally bought. One serving's price must fit the per-person daily ceiling. It is a standalone estimate and does not reserve the other meal. Weekly plans still cap combined daily cost. Market validates all rows and capacity before putAll. Distinct selection sets survive nested navigation and Bundle restore. Confirmed SM03, SM04 and SM07 with the actual offline UI and 21 automated cases. The introductory limit text takes too much space at 360 dp. M3 will shorten it without losing scope.
+
+## M3 initial · CHANGES_REQUIRED
+
+Reviewed ctx_a8392ad541af (Helium High) from dd00533. SM05, SM10 layout and bounded preview behaved correctly in offline screenshots and 23 tests. SM08 MainActivity checks getExtras but subsequently reads the parcelled data outside the BadParcelableException guard. [Android exception hierarchy](https://developer.android.com/reference/android/os/BadParcelableException) confirms the other catch clauses do not cover it. Content URI without authority passes validation. Clipboard fallback can still raise SecurityException. No malformed provider crash reproduced, findings are by code inspection. Extend guards and tests, clarify PantryScreen wording before M4.
+
+## M3-R1 · APPROVED
+
+Reviewed ctx_78dccffec821 against dd00533 and initial M3 changes. Both extras retrieval and lazy read are inside the same guard. Malformed parcel input, invalid URI and recycled/non-bitmap checks passed. Clipboard failures return false. Inspected updated limits and empty state. SM05, SM08, SM10 and SM11 accepted for local debug. Remaining risks include synchronous initial picker decode and untested OS versions.

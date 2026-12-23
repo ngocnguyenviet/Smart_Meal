@@ -97,6 +97,7 @@ final class PlanScreen {
     }
 
     private View calendar(LocalDate start, int selectedDay) {
+        int gap = host.getResources().getConfiguration().screenWidthDp < 360 ? 3 : 5;
         LinearLayout tabs = ui.row();
         for (int i = 0; i < MealPlanner.DAYS; i++) {
             int index = i;
@@ -117,7 +118,7 @@ final class PlanScreen {
             tab.setContentDescription(host.dayLabel(date));
             tab.setSelected(selected);
             if (i > 0) {
-                ui.gap(tabs, 5);
+                ui.gap(tabs, gap);
             }
             ui.share(tabs, tab);
         }
@@ -125,13 +126,20 @@ final class PlanScreen {
     }
 
     private View summary(Day day, MealPlanner.Plan plan) {
+        boolean compact = host.isCompactLayout();
         LinearLayout panel = ui.card(DARK);
         ui.pad(panel, 17, 15, 17, 15);
-        LinearLayout cost = ui.row();
-        ui.share(cost, ui.text("Chi phí dự kiến", 13, SOFT, false));
-        cost.addView(ui.text(host.money(day.totalPrice()) + " / " + host.money(plan.dailyBudget),
-                15, WHITE, true));
-        ui.full(panel, cost);
+        String budgetText = host.money(day.totalPrice()) + " / " + host.money(plan.dailyBudget);
+        if (compact) {
+            ui.full(panel, ui.text("Chi phí dự kiến", 13, SOFT, false));
+            ui.gap(panel, 4);
+            ui.full(panel, ui.text(budgetText, 15, WHITE, true));
+        } else {
+            LinearLayout cost = ui.row();
+            ui.share(cost, ui.text("Chi phí dự kiến", 13, SOFT, false));
+            cost.addView(ui.text(budgetText, 15, WHITE, true));
+            ui.full(panel, cost);
+        }
         ui.gap(panel, 10);
         LinearLayout track = ui.row();
         track.setBackground(ui.surface(0xFF3A6657, 5, 0));
@@ -141,14 +149,28 @@ final class PlanScreen {
         track.addView(used, new LinearLayout.LayoutParams(0, ui.dp(6), day.totalPrice()));
         ui.full(panel, track);
         ui.gap(panel, 12);
-        LinearLayout metrics = ui.row();
-        ui.iconInto(metrics, Symbol.FIRE, 0xFFFFD791, 17);
-        ui.gap(metrics, 5);
-        ui.share(metrics, ui.text("~" + day.totalKcal() + " kcal", 14, WHITE, true));
-        ui.iconInto(metrics, Symbol.CLOCK, 0xFFCBEC83, 17);
-        ui.gap(metrics, 5);
-        metrics.addView(ui.text("Tối đa " + plan.maxCookingMinutes + " phút/món", 13, WHITE, true));
-        ui.full(panel, metrics);
+        if (compact) {
+            LinearLayout kcalRow = ui.row();
+            ui.iconInto(kcalRow, Symbol.FIRE, 0xFFFFD791, 17);
+            ui.gap(kcalRow, 5);
+            ui.share(kcalRow, ui.text("~" + day.totalKcal() + " kcal", 14, WHITE, true));
+            ui.full(panel, kcalRow);
+            ui.gap(panel, 6);
+            LinearLayout timeRow = ui.row();
+            ui.iconInto(timeRow, Symbol.CLOCK, 0xFFCBEC83, 17);
+            ui.gap(timeRow, 5);
+            ui.share(timeRow, ui.text("Tối đa " + plan.maxCookingMinutes + " phút/món", 13, WHITE, true));
+            ui.full(panel, timeRow);
+        } else {
+            LinearLayout metrics = ui.row();
+            ui.iconInto(metrics, Symbol.FIRE, 0xFFFFD791, 17);
+            ui.gap(metrics, 5);
+            ui.share(metrics, ui.text("~" + day.totalKcal() + " kcal", 14, WHITE, true));
+            ui.iconInto(metrics, Symbol.CLOCK, 0xFFCBEC83, 17);
+            ui.gap(metrics, 5);
+            metrics.addView(ui.text("Tối đa " + plan.maxCookingMinutes + " phút/món", 13, WHITE, true));
+            ui.full(panel, metrics);
+        }
         return panel;
     }
 
@@ -181,7 +203,7 @@ final class PlanScreen {
         ui.pad(details, 2, 6, 2, 6);
         ui.share(actions, details);
         LinearLayout swap = ui.row();
-        swap.setMinimumHeight(ui.dp(46));
+        swap.setMinimumHeight(ui.dp(48));
         swap.setGravity(Gravity.CENTER);
         ui.action(swap, WHITE, 12, 0, () -> host.swap(dinner));
         ui.iconInto(swap, Symbol.SWAP, GREEN, 16);
@@ -190,7 +212,7 @@ final class PlanScreen {
         ui.share(actions, swap);
         TextView log = ui.button("Ghi món", GREEN, SOFT, () -> host.logPlannedMeal(meal, dinner));
         ui.pad(log, 6, 5, 6, 5);
-        log.setMinHeight(ui.dp(36));
+        log.setMinHeight(ui.dp(48));
         ui.gap(actions, 6);
         ui.share(actions, log);
         ui.full(card, actions);
