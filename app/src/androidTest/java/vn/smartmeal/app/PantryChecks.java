@@ -14,19 +14,45 @@ final class PantryChecks {
     }
 
     static void run(Context context) {
+        checkPersistence(context);
+        checkMissingAndCart(context);
+        checkSuggestions(context);
+    }
+
+    static void checkPersistence(Context context) {
         String file = "pantry-check-" + UUID.randomUUID();
         String otherFile = file + "-other";
         SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
         SharedPreferences other = context.getSharedPreferences(otherFile, Context.MODE_PRIVATE);
         try {
             checkPersistence(prefs, other);
-            checkMissingAndCart(prefs);
-            checkSuggestions(new Pantry(other));
         } finally {
             prefs.edit().clear().commit();
             other.edit().clear().commit();
             context.deleteSharedPreferences(file);
             context.deleteSharedPreferences(otherFile);
+        }
+    }
+
+    static void checkMissingAndCart(Context context) {
+        String file = "pantry-check-" + UUID.randomUUID();
+        SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
+        try {
+            checkMissingAndCart(prefs);
+        } finally {
+            prefs.edit().clear().commit();
+            context.deleteSharedPreferences(file);
+        }
+    }
+
+    static void checkSuggestions(Context context) {
+        String file = "pantry-check-" + UUID.randomUUID();
+        SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
+        try {
+            checkSuggestions(new Pantry(prefs));
+        } finally {
+            prefs.edit().clear().commit();
+            context.deleteSharedPreferences(file);
         }
     }
 

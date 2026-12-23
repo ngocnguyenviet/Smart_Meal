@@ -3,3 +3,17 @@
 ## M0 · APPROVED
 
 Reviewed e9e7d68 in glassfish. Scope is baseline evidence only. Verified Gradle build, custom checks, API 34 screenshots and reproducible malformed preference crash. Identified missing connected reporting. No source changes at this gate. M1 may start.
+
+## M1 initial · CHANGES_REQUIRED
+
+Antigravity gemini-4-neon high, ctx_240bf26dd284 on 2cf4d63, uncommitted. SM01 launch and SM02 display reproduced fixed. Connected reporting now counts 17 passes. Review uncovered three regressions.
+
+1. MealJournal.load silently drops dates outside 1900–9999. add accepts them and earlier releases retain them. Editing another entry then erases the old row. Preserve prior valid dates, guard exceptional dates where arithmetic is used and test round trips.
+2. Accounts.signOut now calls synchronous commit from the UI even for guest entry. Use immediate in-memory removal via apply, retain cancellation and isolation. Avoid production-only test wait hooks.
+3. androidTest/MarketChecks filtered invocation for profiles alone claims all suites passed. Restrict legacy pass banners to full runs. Test filtered output and retain real failure events.
+
+Return M1 to the same worker for scoped correction before M2.
+
+## M1-R1 · APPROVED
+
+Reviewed ctx_786354c7cebc against 2cf4d63. Date records now round trip through edits, extreme-date handling is at navigation boundaries. Sign-out removes the active identity immediately with apply and cancels pending requests. No production test wait helper. Filtered reporting reproduced correctly. Accepted SM01, SM02, SM06 and SM09. Activity-level auth rotation remains a final verification scenario. M2 may start.

@@ -60,7 +60,10 @@ final class UserProfile {
     }
 
     boolean valid() {
-        return sex >= 0 && sex < SEX.length && !birth.isAfter(LocalDate.now()) && age() <= 120
+        LocalDate today = LocalDate.now();
+        return sex >= 0 && sex < SEX.length && birth != null
+                && !birth.isAfter(today) && !birth.isBefore(today.minusYears(121))
+                && age() >= 0 && age() <= 120
                 && height >= 90 && height <= 240 && weight >= 250 && weight <= 3000
                 && target >= 250 && target <= 3000 && targetValid()
                 && (waist == 0 || waist >= 30 && waist <= 250)
@@ -124,9 +127,11 @@ final class UserProfile {
         if (data == null) return null;
         try {
             JSONObject o = new JSONObject(data);
+            Object rawBirth = o.opt("birth");
+            if (!(rawBirth instanceof String)) return null;
             UserProfile p = new UserProfile();
             p.sex = o.getInt("sex");
-            p.birth = LocalDate.parse(o.getString("birth"));
+            p.birth = LocalDate.parse((String) rawBirth);
             p.height = o.getInt("height");
             p.weight = o.getInt("weight");
             p.waist = o.getInt("waist");
@@ -144,13 +149,21 @@ final class UserProfile {
             p.activeDays = o.getInt("activeDays");
             p.estimate = o.getBoolean("estimate");
             return p;
-        } catch (JSONException | java.time.DateTimeException invalid) {
+        } catch (JSONException | java.time.DateTimeException | IllegalArgumentException
+                | ArithmeticException invalid) {
             return null;
         }
     }
 
     static UserProfile read(SharedPreferences prefs) {
-        UserProfile p = decode(prefs.getString("profile_v1", null));
+        if (prefs == null) return null;
+        String stored;
+        try {
+            stored = prefs.getString("profile_v1", null);
+        } catch (ClassCastException invalid) {
+            return null;
+        }
+        UserProfile p = decode(stored);
         return p != null && p.valid() ? p : null;
     }
 }

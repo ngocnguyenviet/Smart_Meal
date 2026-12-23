@@ -7,48 +7,274 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Log;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 /**
  * Build the app and test APK with ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest.
- * Install both APKs, then run:
+ * Run via Gradle (connectedDebugAndroidTest) or directly with:
  * adb shell am instrument -w vn.smartmeal.app.test/vn.smartmeal.app.MarketChecks
- * Expect "SmartMeal market, recipe, account and profile checks passed" and INSTRUMENTATION_CODE: -1.
+ * Emits standard instrumentation status events per test case and prints the legacy pass markers.
  */
 public final class MarketChecks extends Instrumentation {
+    static final String RUNNER_ID = "MarketChecks";
+    static final int STATUS_START = 1;
+    static final int STATUS_OK = 0;
+    static final int STATUS_ERROR = -1;
+    static final int STATUS_FAILURE = -2;
+
+    private Bundle arguments;
+
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        this.arguments = arguments == null ? new Bundle() : new Bundle(arguments);
         start();
     }
 
     @Override
     public void onStart() {
         Context context = getTargetContext();
+        List<TestCase> allCases = buildSuite(context);
+        String classFilter = arguments == null ? null : arguments.getString("class");
+        boolean filtered = classFilter != null && !classFilter.trim().isEmpty();
+        List<TestCase> selected = filterCases(allCases, classFilter);
+        Bundle result = new Bundle();
+        if (selected.isEmpty()) {
+            result.putString("shortMsg", "No tests matched filter");
+            result.putString("stream", "\nNo tests matched filter.\n");
+            finish(Activity.RESULT_CANCELED, result);
+            return;
+        }
+
+        RunSummary summary = runCases(selected, this::sendStatus);
+        boolean fullSuite = !filtered && selected.size() == allCases.size();
+        result.putString("stream", formatResultStream(summary, fullSuite));
+        finish(summary.failed == 0 ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+    }
+
+    static String formatResultStream(RunSummary summary, boolean fullSuite) {
+        String elapsed = String.format(Locale.US, "%.3f", summary.elapsedMillis / 1000.0);
+        if (summary.failed == 0) {
+            StringBuilder out = new StringBuilder();
+            out.append("\nTime: ").append(elapsed)
+                    .append("\n\nOK (").append(summary.total)
+                    .append(summary.total == 1 ? " test" : " tests").append(")\n");
+            if (fullSuite) {
+                out.append("SmartMeal market, recipe, account and profile checks passed.\n")
+                        .append("SmartMeal pantry checks passed.\n");
+            }
+            return out.toString();
+        }
+        return "\nTime: " + elapsed + "\n\nFAILURES!!!\n"
+                + "Tests run: " + summary.total + ",  Failures: " + summary.failed + "\n"
+                + summary.failureDetails;
+    }
+
+    private static List<TestCase> buildSuite(Context context) {
+        String marketClass = MarketChecks.class.getName();
+        String accountClass = AccountChecks.class.getName();
+        String pantryClass = PantryChecks.class.getName();
+        String stabilityClass = StabilityChecks.class.getName();
+
+        List<TestCase> cases = new ArrayList<>();
+        cases.add(new TestCase(marketClass, "recipeCoverage",
+                () -> withTempPrefs(context, prefs -> checkRecipeCoverage(new Market(prefs)))));
+        cases.add(new TestCase(marketClass, "cartAndOrders",
+                () -> withTempPrefs(context, MarketChecks::checkCartAndOrders)));
+        cases.add(new TestCase(marketClass, "profiles",
+                () -> withTempPrefs(context, MarketChecks::checkProfiles)));
+        cases.add(new TestCase(marketClass, "runnerReportsStartedPassedAndFailedCases",
+                MarketChecks::checkRunnerReporting));
+
+        cases.add(new TestCase(accountClass, "accountLifecycleAndIsolation",
+                () -> AccountChecks.checkAccountLifecycleAndIsolation(context)));
+        cases.add(new TestCase(accountClass, "corruptedAccountRecordsFallBackToGuest",
+                () -> AccountChecks.checkCorruptedAccountRecords(context)));
+        cases.add(new TestCase(accountClass, "sessionConsistencyAcrossAuthAndSignOut",
+                () -> AccountChecks.checkSessionConsistencyAndRecreation(context)));
+
+        cases.add(new TestCase(pantryClass, "persistence",
+                () -> PantryChecks.checkPersistence(context)));
+        cases.add(new TestCase(pantryClass, "missingAndCart",
+                () -> PantryChecks.checkMissingAndCart(context)));
+        cases.add(new TestCase(pantryClass, "suggestions",
+                () -> PantryChecks.checkSuggestions(context)));
+
+        cases.add(new TestCase(stabilityClass, "malformedPreferencesDoNotCrashStartup",
+                () -> StabilityChecks.checkMalformedPreferencesStartup(context)));
+        cases.add(new TestCase(stabilityClass, "validProfileIdsAndJournalSurviveMalformedSettings",
+                () -> StabilityChecks.checkValidDataSurvivesMalformedSettings(context)));
+        cases.add(new TestCase(stabilityClass, "legacyValidDataReloadsCleanly",
+                () -> StabilityChecks.checkLegacyReloadsAndIsolation(context)));
+        cases.add(new TestCase(stabilityClass, "userProfileRejectsWrongTypesAndExtremeDates",
+                () -> StabilityChecks.checkUserProfileValidationAndWrongTypes(context)));
+        cases.add(new TestCase(stabilityClass, "journalUnknownOnlyEntryVisibleAndDeletable",
+                () -> StabilityChecks.checkJournalUnknownOnlyAndDeletion(context)));
+        cases.add(new TestCase(stabilityClass, "journalMixedKnownAndUnknownTotalsAndDeletion",
+                () -> StabilityChecks.checkJournalMixedKnownAndUnknown(context)));
+        cases.add(new TestCase(stabilityClass, "journalCorruptedEntriesSkipOnlyDamagedRecords",
+                () -> StabilityChecks.checkJournalCorruptedEntriesSkipped(context)));
+        return cases;
+    }
+
+    static List<TestCase> filterCases(List<TestCase> all, String classFilter) {
+        if (classFilter == null || classFilter.trim().isEmpty()) {
+            return all;
+        }
+        String[] entries = classFilter.split(",");
+        List<TestCase> filtered = new ArrayList<>();
+        for (TestCase test : all) {
+            for (String raw : entries) {
+                String token = raw.trim();
+                if (token.isEmpty()) {
+                    continue;
+                }
+                int hash = token.indexOf('#');
+                boolean matches;
+                if (hash >= 0) {
+                    String cls = token.substring(0, hash);
+                    String method = token.substring(hash + 1);
+                    matches = test.className.equals(cls) && test.methodName.equals(method);
+                } else {
+                    matches = test.className.equals(token);
+                }
+                if (matches) {
+                    filtered.add(test);
+                    break;
+                }
+            }
+        }
+        return filtered;
+    }
+
+    static RunSummary runCases(List<TestCase> cases, Reporter reporter) {
+        long startMillis = System.currentTimeMillis();
+        int total = cases.size();
+        int passed = 0;
+        int failed = 0;
+        String lastClass = null;
+        StringBuilder failures = new StringBuilder();
+
+        for (int index = 0; index < total; index++) {
+            TestCase test = cases.get(index);
+            int current = index + 1;
+            String startStream = test.className.equals(lastClass) ? "" : "\n" + test.className + ":";
+            lastClass = test.className;
+            reporter.sendStatus(STATUS_START, statusBundle(test, current, total, startStream, null));
+            try {
+                test.body.run();
+                passed++;
+                reporter.sendStatus(STATUS_OK, statusBundle(test, current, total, ".", null));
+            } catch (Throwable failure) {
+                failed++;
+                int code = failure instanceof AssertionError ? STATUS_FAILURE : STATUS_ERROR;
+                String trace = Log.getStackTraceString(failure);
+                String errorStream = "\nError in " + test.methodName + "(" + test.className + "):\n" + trace;
+                reporter.sendStatus(code, statusBundle(test, current, total, errorStream, trace));
+                failures.append("\n").append(failed).append(") ")
+                        .append(test.methodName).append("(").append(test.className).append(")\n")
+                        .append(trace);
+            }
+        }
+        return new RunSummary(total, passed, failed,
+                Math.max(0L, System.currentTimeMillis() - startMillis), failures.toString());
+    }
+
+    private static Bundle statusBundle(TestCase test, int current, int total, String stream, String stack) {
+        Bundle bundle = new Bundle();
+        bundle.putString("id", RUNNER_ID);
+        bundle.putInt("numtests", total);
+        bundle.putInt("current", current);
+        bundle.putString("class", test.className);
+        bundle.putString("test", test.methodName);
+        bundle.putString("stream", stream);
+        if (stack != null) {
+            bundle.putString("stack", stack);
+        }
+        return bundle;
+    }
+
+    private static void checkRunnerReporting() {
+        List<TestCase> sample = Arrays.asList(
+                new TestCase("vn.smartmeal.app.SampleChecks", "passesCleanly", () -> { }),
+                new TestCase("vn.smartmeal.app.SampleChecks", "failsAssertion", () -> {
+                    throw new AssertionError("expected failure detail");
+                }),
+                new TestCase("vn.smartmeal.app.SampleChecks", "throwsRuntimeError", () -> {
+                    throw new IllegalStateException("unexpected runtime detail");
+                }));
+
+        List<Integer> codes = new ArrayList<>();
+        List<Bundle> bundles = new ArrayList<>();
+        RunSummary summary = runCases(sample, (code, bundle) -> {
+            codes.add(code);
+            bundles.add(new Bundle(bundle));
+        });
+
+        require(summary.total == 3 && summary.passed == 1 && summary.failed == 2,
+                "Runner must count total, passed and failed cases");
+        require(codes.size() == 6, "Each test must emit start and end status events");
+        require(codes.get(0) == STATUS_START && codes.get(1) == STATUS_OK,
+                "Passing test must emit START then OK");
+        require(codes.get(2) == STATUS_START && codes.get(3) == STATUS_FAILURE,
+                "Assertion failure must emit START then FAILURE");
+        require(codes.get(4) == STATUS_START && codes.get(5) == STATUS_ERROR,
+                "Runtime exception must emit START then ERROR");
+
+        require("passesCleanly".equals(bundles.get(0).getString("test"))
+                && bundles.get(0).getInt("numtests") == 3
+                && bundles.get(0).getInt("current") == 1,
+                "Start bundle must include test name, current index and numtests");
+        require("failsAssertion".equals(bundles.get(3).getString("test"))
+                && bundles.get(3).getString("stack", "").contains("expected failure detail"),
+                "Failure bundle must include assertion stack trace");
+        require("throwsRuntimeError".equals(bundles.get(5).getString("test"))
+                && bundles.get(5).getString("stack", "").contains("unexpected runtime detail"),
+                "Error bundle must include exception stack trace");
+        require(summary.failureDetails.contains("failsAssertion")
+                && summary.failureDetails.contains("throwsRuntimeError"),
+                "Summary failure details must list every failed test");
+
+        List<TestCase> filteredByMethod = filterCases(sample, "vn.smartmeal.app.SampleChecks#failsAssertion");
+        require(filteredByMethod.size() == 1 && filteredByMethod.get(0).methodName.equals("failsAssertion"),
+                "Filter should select a specific class#method");
+
+        List<TestCase> singlePass = filterCases(sample, "vn.smartmeal.app.SampleChecks#passesCleanly");
+        RunSummary filteredSummary = runCases(singlePass, (code, bundle) -> { });
+        String filteredStream = formatResultStream(filteredSummary, false);
+        require(filteredStream.contains("OK (1 test)")
+                && !filteredStream.contains("pantry checks passed")
+                && !filteredStream.contains("account and profile checks passed"),
+                "Filtered pass output must not print full-suite banners");
+
+        String fullPassStream = formatResultStream(filteredSummary, true);
+        require(fullPassStream.contains("SmartMeal market, recipe, account and profile checks passed.")
+                && fullPassStream.contains("SmartMeal pantry checks passed."),
+                "Complete suite pass output must include both legacy pass banners");
+
+        String failedStream = formatResultStream(summary, true);
+        require(failedStream.contains("FAILURES!!!")
+                && failedStream.contains("Tests run: 3,  Failures: 2")
+                && !failedStream.contains("pantry checks passed")
+                && !failedStream.contains("account and profile checks passed"),
+                "Failed run output must report failures without legacy pass banners");
+    }
+
+    private static void withTempPrefs(Context context, java.util.function.Consumer<SharedPreferences> test) {
         String file = "market-check-" + UUID.randomUUID();
         SharedPreferences prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE);
-        Bundle result = new Bundle();
-        int resultCode;
         try {
-            checkRecipeCoverage(new Market(prefs));
-            checkCartAndOrders(prefs);
-            checkProfiles(prefs);
-            AccountChecks.run(context);
-            PantryChecks.run(context);
-            result.putString("stream", "\nSmartMeal market, recipe, account and profile checks passed.\n"
-                    + "SmartMeal pantry checks passed.\n");
-            resultCode = Activity.RESULT_OK;
-        } catch (RuntimeException | AssertionError failure) {
-            result.putString("stream", "\n" + Log.getStackTraceString(failure) + "\n");
-            resultCode = Activity.RESULT_CANCELED;
+            test.accept(prefs);
         } finally {
             prefs.edit().clear().commit();
             context.deleteSharedPreferences(file);
         }
-        finish(resultCode, result);
     }
 
     private static void checkRecipeCoverage(Market market) {
@@ -205,6 +431,38 @@ public final class MarketChecks extends Instrumentation {
     private static void require(boolean condition, String message) {
         if (!condition) {
             throw new AssertionError(message);
+        }
+    }
+
+    interface Reporter {
+        void sendStatus(int resultCode, Bundle results);
+    }
+
+    static final class TestCase {
+        final String className;
+        final String methodName;
+        final Runnable body;
+
+        TestCase(String className, String methodName, Runnable body) {
+            this.className = className;
+            this.methodName = methodName;
+            this.body = body;
+        }
+    }
+
+    static final class RunSummary {
+        final int total;
+        final int passed;
+        final int failed;
+        final long elapsedMillis;
+        final String failureDetails;
+
+        RunSummary(int total, int passed, int failed, long elapsedMillis, String failureDetails) {
+            this.total = total;
+            this.passed = passed;
+            this.failed = failed;
+            this.elapsedMillis = elapsedMillis;
+            this.failureDetails = failureDetails;
         }
     }
 }

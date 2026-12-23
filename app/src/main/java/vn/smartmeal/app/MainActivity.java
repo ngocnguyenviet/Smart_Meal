@@ -60,8 +60,12 @@ import vn.smartmeal.app.Ui.Symbol;
 
 public final class MainActivity extends Activity {
     private static final int WEEK = 7;
-    private static final int DEFAULT_BUDGET = 90_000;
-    private static final int DEFAULT_TIME = 25;
+    static final int MIN_BUDGET = 1_000;
+    static final int MAX_BUDGET = 2_000_000;
+    static final int DEFAULT_BUDGET = 90_000;
+    static final int MIN_TIME = 5;
+    static final int MAX_TIME = 240;
+    static final int DEFAULT_TIME = 25;
     private static final int TAKE_PHOTO = 101;
     private static final int PICK_PHOTO = 102;
     private static final String AUTH = "auth";
@@ -144,13 +148,48 @@ public final class MainActivity extends Activity {
         render();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (accounts == null) {
+            return;
+        }
+        Accounts.Account active = accounts.activeAccount();
+        if (!sameAccount(account, active)) {
+            clearDraftPhoto();
+            if (login != null) {
+                login.detach();
+            }
+            setup = new SetupScreen(this, ui);
+            login = new AccountScreen(this, ui, accounts);
+            loadSession();
+            render();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (login != null) {
+            login.detach();
+        }
+        super.onDestroy();
+    }
+
+    private static boolean sameAccount(Accounts.Account left, Accounts.Account right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.id.equals(right.id) && left.email.equals(right.email);
+    }
+
     private String sessionId() {
         return account == null ? "guest" : account.id;
     }
 
     private void loadSession() {
-        account = accounts.activeAccount();
-        prefs = accounts.preferences();
+        Accounts.Session session = accounts.session();
+        account = session.account;
+        prefs = session.preferences;
         profile = UserProfile.read(prefs);
         listFromMarket = false;
         pantryReturnPage = PLAN;
@@ -166,13 +205,13 @@ public final class MainActivity extends Activity {
         market = new Market(prefs);
         marketScreen = new MarketScreen(this, ui, market);
         readPlan();
-        journal = MealJournal.load(prefs.getString("journal", null));
-        plus = prefs.getBoolean("plus_preview", false);
+        journal = MealJournal.load(readString(prefs, "journal", null));
+        plus = readBoolean(prefs, "plus_preview", false);
         journalDate = LocalDate.now();
         draftDate = LocalDate.now();
         if (account == null) {
             page = AUTH;
-        } else if (profile == null && !prefs.getBoolean("profile_skipped", false)) {
+        } else if (profile == null && !readBoolean(prefs, "profile_skipped", false)) {
             setup.start(null, false);
             page = SETUP;
         } else {
@@ -190,13 +229,19 @@ public final class MainActivity extends Activity {
         kitchen.restoreState(state);
         pantryScreen.restoreState(state);
         marketScreen.restoreState(state);
-        selectedDay = state.getInt("selected_day", selectedDay);
+        int restoredDay = state.getInt("selected_day", selectedDay);
+        if (restoredDay >= 0 && restoredDay < WEEK) {
+            selectedDay = restoredDay;
+        }
         journalDate = parseDate(state.getString("journal_date"), journalDate);
         draftDate = parseDate(state.getString("draft_date"), draftDate);
         draftMeal = MealPlanner.findById(state.getString("draft_meal"));
         draftPhoto = state.getString("draft_photo");
-        draftType = state.getString("draft_type", TYPES[1]);
-        servings = state.getDouble("servings", 1);
+        String restoredType = state.getString("draft_type", TYPES[1]);
+        draftType = restoredType != null && !restoredType.trim().isEmpty() ? restoredType : TYPES[1];
+        double restoredServings = state.getDouble("servings", 1);
+        servings = Double.isFinite(restoredServings) && restoredServings >= 0.25 && restoredServings <= 5
+                ? restoredServings : 1;
     }
 
     @Override
@@ -256,35 +301,133 @@ public final class MainActivity extends Activity {
     }
 
     private void readPlan() {
-        LocalDate today = LocalDate.now();
-        weekStart = parseDate(prefs.getString("week_start", null), today);
-        int budget = prefs.getInt("budget", DEFAULT_BUDGET);
-        int minutes = prefs.getInt("minutes", DEFAULT_TIME);
-        boolean[] lunches = readMask(prefs.getString("lunch_bought", ""));
-        boolean[] dinners = readMask(prefs.getString("dinner_bought", ""));
-        if (today.isBefore(weekStart) || !today.isBefore(weekStart.plusDays(WEEK))) {
-            weekStart = today;
-            plan = MealPlanner.generate(budget, minutes, lunches, dinners, profile, weekStart);
+        PlanState state = readPlanState(prefs, profile, LocalDate.now());
+        weekStart = state.weekStart;
+        plan = state.plan;
+        selectedDay = state.selectedDay;
+        if (state.needsSave) {
             savePlan();
-        } else {
-            plan = MealPlanner.restore(budget, minutes, lunches, dinners,
-                    readIds(prefs.getString("lunch_ids", "")), readIds(prefs.getString("dinner_ids", "")), profile, weekStart);
-            if (!prefs.contains("week_start")) {
-                savePlan();
-            }
         }
-        selectedDay = (int) (today.toEpochDay() - weekStart.toEpochDay());
     }
 
-    private boolean[] readMask(String stored) {
+    static final class PlanState {
+        final LocalDate weekStart;
+        final MealPlanner.Plan plan;
+        final int selectedDay;
+        final boolean needsSave;
+
+        PlanState(LocalDate weekStart, MealPlanner.Plan plan, int selectedDay, boolean needsSave) {
+            this.weekStart = weekStart;
+            this.plan = plan;
+            this.selectedDay = selectedDay;
+            this.needsSave = needsSave;
+        }
+    }
+
+    static PlanState readPlanState(SharedPreferences prefs, UserProfile profile, LocalDate today) {
+        LocalDate storedStart = parseDate(readString(prefs, "week_start", null), null);
+        int budget = readIntInRange(prefs, "budget", MIN_BUDGET, MAX_BUDGET, DEFAULT_BUDGET);
+        int minutes = readIntInRange(prefs, "minutes", MIN_TIME, MAX_TIME, DEFAULT_TIME);
+        boolean[] lunches = readMask(readString(prefs, "lunch_bought", ""));
+        boolean[] dinners = readMask(readString(prefs, "dinner_bought", ""));
+        LocalDate start;
+        MealPlanner.Plan loaded;
+        boolean needsSave;
+        if (storedStart != null && !isWithinWeek(storedStart, today)) {
+            start = today;
+            loaded = MealPlanner.generate(budget, minutes, lunches, dinners, profile, start);
+            needsSave = true;
+        } else {
+            start = storedStart != null ? storedStart : today;
+            loaded = MealPlanner.restore(budget, minutes, lunches, dinners,
+                    readIds(readString(prefs, "lunch_ids", "")),
+                    readIds(readString(prefs, "dinner_ids", "")),
+                    profile, start);
+            needsSave = storedStart == null;
+        }
+        int dayIndex = (int) (today.toEpochDay() - start.toEpochDay());
+        return new PlanState(start, loaded, dayIndex, needsSave);
+    }
+
+    static boolean isWithinWeek(LocalDate start, LocalDate today) {
+        if (start == null || today == null) {
+            return false;
+        }
+        long delta = today.toEpochDay() - start.toEpochDay();
+        return delta >= 0 && delta < WEEK;
+    }
+
+    static LocalDate stepDay(LocalDate date, long days) {
+        if (date == null) {
+            return LocalDate.now();
+        }
+        try {
+            return date.plusDays(days);
+        } catch (java.time.DateTimeException overflow) {
+            return date;
+        }
+    }
+
+    static LocalDate pickerInitialDate(LocalDate date) {
+        if (date == null || date.getYear() < 1900 || date.getYear() > 2100) {
+            return LocalDate.now();
+        }
+        return date;
+    }
+
+    static String readString(SharedPreferences prefs, String key, String fallback) {
+        if (prefs == null) {
+            return fallback;
+        }
+        try {
+            String value = prefs.getString(key, fallback);
+            return value == null ? fallback : value;
+        } catch (ClassCastException invalid) {
+            return fallback;
+        }
+    }
+
+    static boolean readBoolean(SharedPreferences prefs, String key, boolean fallback) {
+        if (prefs == null) {
+            return fallback;
+        }
+        try {
+            return prefs.getBoolean(key, fallback);
+        } catch (ClassCastException invalid) {
+            return fallback;
+        }
+    }
+
+    static int readIntInRange(SharedPreferences prefs, String key, int min, int max, int fallback) {
+        if (prefs == null) {
+            return fallback;
+        }
+        try {
+            if (!prefs.contains(key)) {
+                return fallback;
+            }
+            int value = prefs.getInt(key, fallback);
+            return value >= min && value <= max ? value : fallback;
+        } catch (ClassCastException invalid) {
+            return fallback;
+        }
+    }
+
+    private static boolean[] readMask(String stored) {
         boolean[] values = new boolean[WEEK];
+        if (stored == null) {
+            return values;
+        }
         for (int i = 0; i < Math.min(stored.length(), WEEK); i++) {
             values[i] = stored.charAt(i) == '1';
         }
         return values;
     }
 
-    private String[] readIds(String stored) {
+    private static String[] readIds(String stored) {
+        if (stored == null || stored.isEmpty()) {
+            return new String[WEEK];
+        }
         String[] ids = stored.split(",", -1);
         return ids.length == WEEK ? ids : new String[WEEK];
     }
@@ -308,7 +451,7 @@ public final class MainActivity extends Activity {
                 .apply();
     }
 
-    private LocalDate parseDate(String stored, LocalDate fallback) {
+    static LocalDate parseDate(String stored, LocalDate fallback) {
         if (stored == null) {
             return fallback;
         }
@@ -320,18 +463,28 @@ public final class MainActivity extends Activity {
     }
 
     void beginSession() {
+        clearDraftPhoto();
+        login.detach();
+        setup = new SetupScreen(this, ui);
         login = new AccountScreen(this, ui, accounts);
         loadSession();
         transition(1);
     }
 
     void guestSession() {
+        clearDraftPhoto();
+        login.detach();
+        accounts.signOut();
+        setup = new SetupScreen(this, ui);
         login = new AccountScreen(this, ui, accounts);
-        navigate(PLAN);
+        loadSession();
+        page = PLAN;
+        transition(1);
     }
 
     void endSession() {
         clearDraftPhoto();
+        login.detach();
         accounts.signOut();
         setup = new SetupScreen(this, ui);
         login = new AccountScreen(this, ui, accounts);
@@ -359,7 +512,8 @@ public final class MainActivity extends Activity {
 
     private MealPlanner.Plan suggestion(UserProfile draft) {
         return MealPlanner.generate(plan.dailyBudget, plan.maxCookingMinutes,
-                readMask(prefs.getString("lunch_bought", "")), readMask(prefs.getString("dinner_bought", "")),
+                readMask(readString(prefs, "lunch_bought", "")),
+                readMask(readString(prefs, "dinner_bought", "")),
                 draft, weekStart);
     }
 
@@ -686,8 +840,8 @@ public final class MainActivity extends Activity {
         }
         ui.gap(content, 6);
         ui.full(content, ui.button("Cập nhật thực đơn", WHITE, GREEN, () -> {
-            int newBudget = readNumber(budget, 1_000, 2_000_000, "Nhập từ 1.000 đến 2.000.000 đ");
-            int newMinutes = readNumber(minutes, 5, 240, "Nhập từ 5 đến 240 phút");
+            int newBudget = readNumber(budget, MIN_BUDGET, MAX_BUDGET, "Nhập từ 1.000 đến 2.000.000 đ");
+            int newMinutes = readNumber(minutes, MIN_TIME, MAX_TIME, "Nhập từ 5 đến 240 phút");
             if (newBudget < 0 || newMinutes < 0) {
                 return;
             }
@@ -899,10 +1053,11 @@ public final class MainActivity extends Activity {
     }
 
     private void pickDraftDate() {
+        LocalDate initial = pickerInitialDate(draftDate);
         new DatePickerDialog(this, (picker, year, month, day) -> {
             draftDate = LocalDate.of(year, month + 1, day);
             refresh();
-        }, draftDate.getYear(), draftDate.getMonthValue() - 1, draftDate.getDayOfMonth()).show();
+        }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show();
     }
 
     private void takePhoto() {
@@ -1048,7 +1203,7 @@ public final class MainActivity extends Activity {
         LinearLayout day = ui.card(WHITE);
         LinearLayout controls = ui.row();
         controls.addView(iconButton(Symbol.CHEVRON_LEFT, "Ngày trước", () -> {
-            journalDate = journalDate.minusDays(1);
+            journalDate = stepDay(journalDate, -1);
             refresh();
         }), ui.dp(45), ui.dp(45));
         TextView date = ui.text(dayLabel(journalDate), 17, INK, true);
@@ -1057,31 +1212,32 @@ public final class MainActivity extends Activity {
         date.setMinHeight(ui.dp(45));
         ui.share(controls, date);
         controls.addView(iconButton(Symbol.CHEVRON_RIGHT, "Ngày sau", () -> {
-            journalDate = journalDate.plusDays(1);
+            journalDate = stepDay(journalDate, 1);
             refresh();
         }), ui.dp(45), ui.dp(45));
         ui.full(day, controls);
         ui.full(content, day);
         ui.gap(content, 11);
 
-        List<MealJournal.Entry> entries = journal.entriesFor(journalDate);
-        double kcal = 0;
-        double protein = 0;
-        double carbs = 0;
-        double fat = 0;
-        int logged = 0;
-        for (MealJournal.Entry entry : entries) {
-            Meal meal = MealPlanner.findById(entry.mealId);
-            if (meal != null) {
-                kcal += meal.kcal * entry.servings;
-                protein += meal.protein * entry.servings;
-                carbs += meal.carbs * entry.servings;
-                fat += meal.fat * entry.servings;
-                logged++;
-            }
+        MealJournal.Summary daySummary = journal.summarize(journalDate);
+        LinearLayout total;
+        if (daySummary.isUnknownOnly()) {
+            total = metric("Calo ước tính đã ghi", "Chưa có dữ liệu dinh dưỡng", GREEN, SOFT);
+            ui.gap(total, 7);
+            ui.full(total, ui.text(daySummary.unknownCount
+                    + " bữa đã ghi không còn trong danh mục nên chưa ước tính được năng lượng.",
+                    13, DARK, false));
+        } else if (daySummary.isPartial()) {
+            total = metric("Calo ước tính (tạm tính món hiện có)",
+                    "~" + numbers.format(daySummary.roundedKcal()) + " kcal", GREEN, SOFT);
+            ui.gap(total, 7);
+            ui.full(total, ui.text("Chỉ tính " + daySummary.knownCount
+                    + " bữa có dữ liệu · Chưa tính " + daySummary.unknownCount
+                    + " bữa không còn trong danh mục.", 13, DARK, false));
+        } else {
+            total = metric("Calo ước tính đã ghi",
+                    "~" + numbers.format(daySummary.roundedKcal()) + " kcal", GREEN, SOFT);
         }
-        LinearLayout total = metric("Calo ước tính đã ghi",
-                "~" + numbers.format(Math.round(kcal)) + " kcal", GREEN, SOFT);
         if (profile != null && profile.maintenance() > 0) {
             ui.gap(total, 7);
             ui.full(total, ui.text("Ước tính duy trì cả ngày · " + numbers.format(profile.maintenance())
@@ -1089,20 +1245,28 @@ public final class MainActivity extends Activity {
         }
         if (plus) {
             ui.gap(total, 8);
-            ui.full(total, ui.text(macroText(protein, carbs, fat), 13, DARK, false));
+            if (daySummary.isUnknownOnly()) {
+                ui.full(total, ui.text("Chưa có dữ liệu protein, carb và chất béo cho các bữa này.",
+                        13, DARK, false));
+            } else if (daySummary.isPartial()) {
+                ui.full(total, ui.text("Tạm tính món hiện có · "
+                        + macroText(daySummary.protein, daySummary.carbs, daySummary.fat),
+                        13, DARK, false));
+            } else {
+                ui.full(total, ui.text(macroText(daySummary.protein, daySummary.carbs, daySummary.fat),
+                        13, DARK, false));
+            }
         }
         ui.full(content, total);
         ui.gap(content, 12);
-        if (logged == 0) {
+        if (daySummary.isEmpty()) {
             emptyState(content, Symbol.JOURNAL, "Chưa ghi bữa nào", "Thêm món đã ăn để cập nhật nhật ký.");
             ui.gap(content, 10);
         } else {
-            for (MealJournal.Entry entry : entries) {
+            for (MealJournal.Entry entry : daySummary.entries) {
                 Meal meal = MealPlanner.findById(entry.mealId);
-                if (meal != null) {
-                    ui.full(content, entryCard(entry, meal));
-                    ui.gap(content, 8);
-                }
+                ui.full(content, entryCard(entry, meal));
+                ui.gap(content, 8);
             }
         }
         ui.full(content, ui.button("Ghi bữa ăn", WHITE, GREEN, () -> {
@@ -1121,38 +1285,56 @@ public final class MainActivity extends Activity {
     }
 
     private void pickJournalDate() {
+        LocalDate initial = pickerInitialDate(journalDate);
         new DatePickerDialog(this, (picker, year, month, day) -> {
             journalDate = LocalDate.of(year, month + 1, day);
             refresh();
-        }, journalDate.getYear(), journalDate.getMonthValue() - 1, journalDate.getDayOfMonth()).show();
+        }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show();
     }
 
     private View entryCard(MealJournal.Entry entry, Meal meal) {
         LinearLayout card = ui.card(WHITE);
         LinearLayout item = ui.row();
+        String title = meal == null ? "Món không còn trong danh mục" : meal.name;
         if (entry.photoFileName != null) {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = 4;
             Bitmap thumbnail = BitmapFactory.decodeFile(journalPhoto(entry.photoFileName).getPath(), options);
             if (thumbnail != null) {
-                item.addView(mealPhoto(thumbnail, "Ảnh " + meal.name), ui.dp(55), ui.dp(55));
+                item.addView(mealPhoto(thumbnail, "Ảnh " + title), ui.dp(55), ui.dp(55));
                 ui.gap(item, 10);
             }
         }
         if (item.getChildCount() == 0) {
-            item.addView(ui.dishPhoto(meal, 12), ui.dp(55), ui.dp(55));
+            if (meal != null) {
+                item.addView(ui.dishPhoto(meal, 12), ui.dp(55), ui.dp(55));
+            } else {
+                FrameLayout placeholder = new FrameLayout(this);
+                placeholder.setBackground(ui.surface(BACK, 12, BORDER));
+                placeholder.addView(ui.icon(Symbol.JOURNAL, MUTED),
+                        new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
+                item.addView(placeholder, ui.dp(55), ui.dp(55));
+            }
             ui.gap(item, 10);
         }
         LinearLayout info = ui.col();
-        ui.full(info, ui.text(entry.type + "  ·  " + decimals.format(entry.servings) + " phần", 12, MUTED, true));
+        String meta = meal == null
+                ? dayLabel(entry.date) + "  ·  " + entry.type + "  ·  " + decimals.format(entry.servings) + " phần"
+                : entry.type + "  ·  " + decimals.format(entry.servings) + " phần";
+        ui.full(info, ui.text(meta, 12, MUTED, true));
         ui.gap(info, 4);
-        ui.full(info, ui.text(meal.name, 16, INK, true));
+        ui.full(info, ui.text(title, 16, INK, true));
         ui.gap(info, 4);
-        ui.full(info, ui.text("~" + numbers.format(Math.round(meal.kcal * entry.servings)) + " kcal", 13, GREEN, true));
+        if (meal != null) {
+            ui.full(info, ui.text("~" + numbers.format(Math.round(meal.kcal * entry.servings)) + " kcal",
+                    13, GREEN, true));
+        } else {
+            ui.full(info, ui.text("Chưa có dữ liệu dinh dưỡng", 13, MUTED, true));
+        }
         ui.share(item, info);
         ui.gap(item, 6);
         TextView delete = ui.button("Xoá", AMBER, GOLD, () -> confirmDelete(entry));
-        delete.setContentDescription("Xoá " + meal.name);
+        delete.setContentDescription("Xoá " + title);
         item.addView(delete);
         ui.full(card, item);
         return card;

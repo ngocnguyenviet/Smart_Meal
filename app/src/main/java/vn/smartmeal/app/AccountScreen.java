@@ -15,7 +15,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.function.Consumer;
 
 /** The demo has no identity provider. Each login is local to this installation. */
 final class AccountScreen {
@@ -30,9 +29,10 @@ final class AccountScreen {
     private boolean form;
     private boolean register;
     private boolean busy;
+    private long pendingRequestId;
     private EditText name, email, password;
     private TextView error, submit;
-    private String typedName = "", typedEmail = "";
+    private String typedName = "", typedEmail = "", errorMessage = "";
 
     AccountScreen(MainActivity host, Ui ui, Accounts accounts) {
         this.host = host;
@@ -43,9 +43,13 @@ final class AccountScreen {
     void save(Bundle state) {
         state.putBoolean("auth.form", form);
         state.putBoolean("auth.register", register);
+        state.putLong("auth.pending_id", pendingRequestId);
+        state.putString("auth.error", errorMessage);
         if (form) {
-            state.putString("auth.email", email.getText().toString());
-            if (register) state.putString("auth.name", name.getText().toString());
+            state.putString("auth.email", email != null ? email.getText().toString() : typedEmail);
+            if (register) {
+                state.putString("auth.name", name != null ? name.getText().toString() : typedName);
+            }
         }
     }
 
@@ -54,12 +58,26 @@ final class AccountScreen {
         register = state.getBoolean("auth.register");
         typedEmail = state.getString("auth.email", "");
         typedName = state.getString("auth.name", "");
+        errorMessage = state.getString("auth.error", "");
+        long pending = state.getLong("auth.pending_id", 0L);
+        if (pending != 0L && accounts.attachAuth(pending, this::onAuthResult)) {
+            pendingRequestId = pending;
+            busy = true;
+        }
+    }
+
+    void detach() {
+        if (pendingRequestId != 0L) {
+            accounts.detachAuth(pendingRequestId);
+            pendingRequestId = 0L;
+        }
     }
 
     boolean back() {
         if (busy) return true;
         if (!form) return false;
         form = false;
+        errorMessage = "";
         host.transition(-1);
         return true;
     }
@@ -67,11 +85,12 @@ final class AccountScreen {
     private void openForm(boolean create) {
         if (busy) return;
         if (form) {
-            typedEmail = email.getText().toString();
-            if (register) typedName = name.getText().toString();
+            if (email != null) typedEmail = email.getText().toString();
+            if (register && name != null) typedName = name.getText().toString();
         }
         form = true;
         register = create;
+        errorMessage = "";
         host.transition(1);
     }
 
@@ -148,11 +167,14 @@ final class AccountScreen {
             authenticate();
             return true;
         });
-        error = ui.text("", 14, 0xFFFFB89F, true);
+        error = ui.text(errorMessage, 14, 0xFFFFB89F, true);
         ui.gap(body, 11);
         ui.full(body, error);
         ui.gap(body, 12);
-        submit = ui.button(register ? "Tạo tài khoản" : "Đăng nhập", NIGHT, LIME, this::authenticate);
+        submit = ui.button(busy
+                ? (register ? "Đang tạo tài khoản…" : "Đang đăng nhập…")
+                : (register ? "Tạo tài khoản" : "Đăng nhập"), NIGHT, LIME, this::authenticate);
+        submit.setEnabled(!busy);
         ui.full(body, submit);
         ui.gap(body, 8);
         ui.full(body, ui.button(register ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký",
@@ -181,30 +203,45 @@ final class AccountScreen {
     private void authenticate() {
         if (busy) return;
         busy = true;
-        error.setText("");
-        submit.setEnabled(false);
-        submit.setText(register ? "Đang tạo tài khoản…" : "Đang đăng nhập…");
-        Consumer<Accounts.Result> done = result -> {
-            if (host.isFinishing() || host.isDestroyed()) return;
-            busy = false;
+        errorMessage = "";
+        if (error != null) error.setText("");
+        if (submit != null) {
+            submit.setEnabled(false);
+            submit.setText(register ? "Đang tạo tài khoản…" : "Đang đăng nhập…");
+        }
+        String address = email.getText().toString();
+        pendingRequestId = register
+                ? accounts.startCreate(name.getText().toString(), address, password.getText(), this::onAuthResult)
+                : accounts.startSignIn(address, password.getText(), this::onAuthResult);
+    }
+
+    private void onAuthResult(Accounts.Result result) {
+        pendingRequestId = 0L;
+        if (host.isFinishing() || host.isDestroyed()) return;
+        busy = false;
+        if (submit != null) {
             submit.setEnabled(true);
             submit.setText(register ? "Tạo tài khoản" : "Đăng nhập");
-            if (result == Accounts.Result.SUCCESS) {
-                password.setText("");
-                host.beginSession();
-                return;
-            }
-            error.setText(switch (result) {
-                case INVALID_NAME -> "Hãy nhập tên hiển thị.";
-                case INVALID_EMAIL -> "Hãy nhập địa chỉ email hợp lệ.";
-                case WEAK_PASSWORD -> "Dùng mật khẩu từ 8 đến 128 ký tự.";
-                case ALREADY_EXISTS -> "Email đã có tài khoản trên máy này. Hãy đăng nhập.";
-                case WRONG_CREDENTIALS -> "Email hoặc mật khẩu trên máy này chưa đúng.";
-                default -> "Chưa thể lưu phiên đăng nhập. Hãy thử lại.";
-            });
+        }
+        if (result == Accounts.Result.SUCCESS) {
+            if (password != null) password.setText("");
+            errorMessage = "";
+            host.beginSession();
+            return;
+        }
+        if (result == Accounts.Result.CANCELED) {
+            return;
+        }
+        errorMessage = switch (result) {
+            case INVALID_NAME -> "Hãy nhập tên hiển thị.";
+            case INVALID_EMAIL -> "Hãy nhập địa chỉ email hợp lệ.";
+            case WEAK_PASSWORD -> "Dùng mật khẩu từ 8 đến 128 ký tự.";
+            case ALREADY_EXISTS -> "Email đã có tài khoản trên máy này. Hãy đăng nhập.";
+            case WRONG_CREDENTIALS -> "Email hoặc mật khẩu trên máy này chưa đúng.";
+            default -> "Chưa thể lưu phiên đăng nhập. Hãy thử lại.";
         };
-        String address = email.getText().toString();
-        if (register) accounts.create(name.getText().toString(), address, password.getText(), done);
-        else accounts.signIn(address, password.getText(), done);
+        if (error != null) {
+            error.setText(errorMessage);
+        }
     }
 }

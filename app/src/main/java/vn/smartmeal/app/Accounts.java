@@ -12,7 +12,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -39,7 +41,9 @@ final class Accounts {
     private static final int MAX_ITERATIONS = 2_000_000;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private static final Object SESSION_LOCK = new Object();
+    private static final Map<SharedPreferences, PendingAuth> PENDING_AUTH = new WeakHashMap<>();
     private static long signOutVersion;
+    private static long nextRequestId = 1;
 
     private final Context context;
     private final SharedPreferences credentials;
@@ -51,74 +55,166 @@ final class Accounts {
     }
 
     Account activeAccount() {
-        return readAccount(credentials.getString(ACTIVE_EMAIL, null));
+        synchronized (SESSION_LOCK) {
+            return readAccount(readString(credentials, ACTIVE_EMAIL));
+        }
+    }
+
+    Session session() {
+        synchronized (SESSION_LOCK) {
+            Account active = readAccount(readString(credentials, ACTIVE_EMAIL));
+            return new Session(active, preferencesFor(active));
+        }
     }
 
     SharedPreferences preferences() {
-        Account active = activeAccount();
+        return session().preferences;
+    }
+
+    SharedPreferences preferencesFor(Account active) {
         String file = active == null ? GUEST_FILE : USER_FILE_PREFIX + active.id;
         return context.getSharedPreferences(file, Context.MODE_PRIVATE);
     }
 
     /** Creates a local account and signs in when its record has been saved. */
     void create(String displayName, String email, CharSequence password, Consumer<Result> callback) {
+        startCreate(displayName, email, password, callback);
+    }
+
+    long startCreate(String displayName, String email, CharSequence password, Consumer<Result> callback) {
         String name = displayName == null ? "" : displayName.trim();
         String address = normalizeEmail(email);
         if (name.isEmpty() || name.length() > 64) {
             report(callback, Result.INVALID_NAME);
-            return;
+            return 0L;
         }
         if (!isEmail(address)) {
             report(callback, Result.INVALID_EMAIL);
-            return;
+            return 0L;
         }
         if (!isValidPassword(password)) {
             report(callback, Result.WEAK_PASSWORD);
-            return;
+            return 0L;
         }
 
         char[] secret = copyPassword(password);
-        long version = sessionVersion();
+        PendingAuth auth = registerPendingAuth(callback);
         WORKER.execute(() -> {
             Result result;
             try {
-                result = createOnWorker(name, address, secret, version);
+                result = createOnWorker(name, address, secret, auth.version);
             } catch (GeneralSecurityException | JSONException failure) {
                 result = Result.STORAGE_ERROR;
             } finally {
                 Arrays.fill(secret, '\0');
             }
-            report(callback, result);
+            completeAuth(auth, result);
         });
+        return auth.id;
     }
 
     void signIn(String email, CharSequence password, Consumer<Result> callback) {
+        startSignIn(email, password, callback);
+    }
+
+    long startSignIn(String email, CharSequence password, Consumer<Result> callback) {
         String address = normalizeEmail(email);
         if (!isEmail(address) || !isValidPassword(password)) {
             report(callback, Result.WRONG_CREDENTIALS);
-            return;
+            return 0L;
         }
 
         char[] secret = copyPassword(password);
-        long version = sessionVersion();
+        PendingAuth auth = registerPendingAuth(callback);
         WORKER.execute(() -> {
             Result result;
             try {
-                result = authenticate(address, secret, version);
+                result = authenticate(address, secret, auth.version);
             } catch (GeneralSecurityException | JSONException | IllegalArgumentException failure) {
                 result = Result.STORAGE_ERROR;
             } finally {
                 Arrays.fill(secret, '\0');
             }
-            report(callback, result);
+            completeAuth(auth, result);
         });
+        return auth.id;
+    }
+
+    boolean attachAuth(long requestId, Consumer<Result> callback) {
+        if (requestId == 0L || callback == null) {
+            return false;
+        }
+        PendingAuth auth;
+        boolean finished;
+        synchronized (SESSION_LOCK) {
+            auth = PENDING_AUTH.get(credentials);
+            if (auth == null || auth.id != requestId || auth.consumed) {
+                return false;
+            }
+            auth.callback = callback;
+            finished = auth.finished;
+        }
+        if (finished) {
+            deliverAuth(auth);
+        }
+        return true;
+    }
+
+    void detachAuth(long requestId) {
+        if (requestId == 0L) {
+            return;
+        }
+        synchronized (SESSION_LOCK) {
+            PendingAuth auth = PENDING_AUTH.get(credentials);
+            if (auth != null && auth.id == requestId) {
+                auth.callback = null;
+            }
+        }
     }
 
     void signOut() {
         synchronized (SESSION_LOCK) {
             signOutVersion++;
+            PENDING_AUTH.remove(credentials);
             credentials.edit().remove(ACTIVE_EMAIL).apply();
         }
+    }
+
+    private PendingAuth registerPendingAuth(Consumer<Result> callback) {
+        synchronized (SESSION_LOCK) {
+            PendingAuth auth = new PendingAuth(nextRequestId++, signOutVersion, callback);
+            PENDING_AUTH.put(credentials, auth);
+            return auth;
+        }
+    }
+
+    private void completeAuth(PendingAuth auth, Result result) {
+        synchronized (SESSION_LOCK) {
+            auth.finished = true;
+            auth.result = result;
+        }
+        deliverAuth(auth);
+    }
+
+    private void deliverAuth(PendingAuth auth) {
+        main.post(() -> {
+            Consumer<Result> target;
+            Result outcome;
+            synchronized (SESSION_LOCK) {
+                if (auth.consumed || !auth.finished || auth.callback == null) {
+                    return;
+                }
+                target = auth.callback;
+                outcome = (auth.result == Result.SUCCESS && auth.version != signOutVersion)
+                        ? Result.CANCELED : auth.result;
+                auth.consumed = true;
+                auth.callback = null;
+                if (PENDING_AUTH.get(credentials) == auth) {
+                    PENDING_AUTH.remove(credentials);
+                }
+            }
+            target.accept(outcome);
+        });
     }
 
     private Result createOnWorker(String name, String email, char[] password, long version)
@@ -146,15 +242,26 @@ final class Accounts {
 
     private Result authenticate(String email, char[] password, long version)
             throws GeneralSecurityException, JSONException {
-        String stored = credentials.getString(ACCOUNT_PREFIX + email, null);
-        if (stored == null) {
+        String key = ACCOUNT_PREFIX + email;
+        if (!credentials.contains(key)) {
             return Result.WRONG_CREDENTIALS;
+        }
+        String stored = readString(credentials, key);
+        if (stored == null) {
+            return Result.STORAGE_ERROR;
         }
 
         JSONObject record = new JSONObject(stored);
-        byte[] salt = Base64.decode(record.getString("salt"), Base64.NO_WRAP);
-        byte[] expected = Base64.decode(record.getString("hash"), Base64.NO_WRAP);
-        int iterations = record.getInt("iterations");
+        Object rawSalt = record.opt("salt");
+        Object rawHash = record.opt("hash");
+        Object rawIterations = record.opt("iterations");
+        if (!(rawSalt instanceof String) || !(rawHash instanceof String)
+                || !(rawIterations instanceof Integer)) {
+            return Result.STORAGE_ERROR;
+        }
+        byte[] salt = Base64.decode((String) rawSalt, Base64.NO_WRAP);
+        byte[] expected = Base64.decode((String) rawHash, Base64.NO_WRAP);
+        int iterations = (Integer) rawIterations;
         if (salt.length != SALT_BYTES || expected.length != KEY_BITS / Byte.SIZE
                 || iterations < ITERATIONS || iterations > MAX_ITERATIONS || readAccount(email) == null) {
             return Result.STORAGE_ERROR;
@@ -176,7 +283,7 @@ final class Accounts {
             if (version != signOutVersion) {
                 return Result.CANCELED;
             }
-            String previous = credentials.getString(ACTIVE_EMAIL, null);
+            String previous = readString(credentials, ACTIVE_EMAIL);
             SharedPreferences.Editor change = credentials.edit().putString(ACTIVE_EMAIL, email);
             if (newRecord != null) {
                 change.putString(ACCOUNT_PREFIX + email, newRecord);
@@ -185,7 +292,12 @@ final class Accounts {
                 return Result.SUCCESS;
             }
 
-            SharedPreferences.Editor rollback = credentials.edit().putString(ACTIVE_EMAIL, previous);
+            SharedPreferences.Editor rollback = credentials.edit();
+            if (previous == null) {
+                rollback.remove(ACTIVE_EMAIL);
+            } else {
+                rollback.putString(ACTIVE_EMAIL, previous);
+            }
             if (newRecord != null) {
                 rollback.remove(ACCOUNT_PREFIX + email);
             }
@@ -198,23 +310,34 @@ final class Accounts {
         if (email == null) {
             return null;
         }
-        String stored = credentials.getString(ACCOUNT_PREFIX + email, null);
+        String normalized = normalizeEmail(email);
+        if (normalized.isEmpty() || !normalized.equals(email)) {
+            return null;
+        }
+        String stored = readString(credentials, ACCOUNT_PREFIX + email);
         if (stored == null) {
             return null;
         }
         try {
             JSONObject record = new JSONObject(stored);
-            String id = UUID.fromString(record.getString("id")).toString();
-            String name = record.getString("displayName").trim();
-            return name.isEmpty() ? null : new Account(id, name, email);
+            Object rawId = record.opt("id");
+            Object rawName = record.opt("displayName");
+            if (!(rawId instanceof String) || !(rawName instanceof String)) {
+                return null;
+            }
+            String id = UUID.fromString((String) rawId).toString();
+            String name = ((String) rawName).trim();
+            return name.isEmpty() || name.length() > 64 ? null : new Account(id, name, email);
         } catch (JSONException | IllegalArgumentException invalid) {
             return null;
         }
     }
 
-    private static long sessionVersion() {
-        synchronized (SESSION_LOCK) {
-            return signOutVersion;
+    private static String readString(SharedPreferences prefs, String key) {
+        try {
+            return prefs.getString(key, null);
+        } catch (ClassCastException invalid) {
+            return null;
         }
     }
 
@@ -264,6 +387,35 @@ final class Accounts {
     enum Result {
         SUCCESS, INVALID_NAME, INVALID_EMAIL, WEAK_PASSWORD, ALREADY_EXISTS,
         WRONG_CREDENTIALS, STORAGE_ERROR, CANCELED
+    }
+
+    static final class Session {
+        final Account account;
+        final SharedPreferences preferences;
+
+        private Session(Account account, SharedPreferences preferences) {
+            this.account = account;
+            this.preferences = preferences;
+        }
+
+        String id() {
+            return account == null ? "guest" : account.id;
+        }
+    }
+
+    private static final class PendingAuth {
+        final long id;
+        final long version;
+        boolean finished;
+        Result result;
+        boolean consumed;
+        Consumer<Result> callback;
+
+        private PendingAuth(long id, long version, Consumer<Result> callback) {
+            this.id = id;
+            this.version = version;
+            this.callback = callback;
+        }
     }
 
     static final class Account {

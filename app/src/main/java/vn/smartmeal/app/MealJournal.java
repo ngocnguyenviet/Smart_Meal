@@ -37,14 +37,32 @@ public final class MealJournal {
         for (int index = 0; index < savedEntries.length(); index++) {
             try {
                 JSONObject saved = savedEntries.getJSONObject(index);
-                String id = UUID.fromString(saved.getString("id")).toString();
+                Object rawId = saved.opt("id");
+                Object rawMealId = saved.opt("mealId");
+                Object rawDate = saved.opt("date");
+                Object rawType = saved.opt("type");
+                if (!(rawId instanceof String) || !(rawMealId instanceof String)
+                        || !(rawDate instanceof String) || !(rawType instanceof String)
+                        || saved.isNull("servings")) {
+                    continue;
+                }
+                String photoFileName = null;
+                if (!saved.isNull("photoFileName")) {
+                    Object rawPhoto = saved.opt("photoFileName");
+                    if (!(rawPhoto instanceof String)) {
+                        continue;
+                    }
+                    photoFileName = (String) rawPhoto;
+                }
+                String id = UUID.fromString((String) rawId).toString();
+                LocalDate date = LocalDate.parse((String) rawDate);
                 Entry entry = new Entry(
                         id,
-                        saved.getString("mealId"),
+                        (String) rawMealId,
                         saved.getDouble("servings"),
-                        LocalDate.parse(saved.getString("date")),
-                        saved.getString("type"),
-                        saved.isNull("photoFileName") ? null : saved.getString("photoFileName"));
+                        date,
+                        (String) rawType,
+                        photoFileName);
                 if (seenIds.add(id)) {
                     journal.entries.add(entry);
                 }
@@ -97,6 +115,66 @@ public final class MealJournal {
             }
         }
         return Collections.unmodifiableList(matching);
+    }
+
+    public Summary summarize(LocalDate date) {
+        List<Entry> matching = entriesFor(date);
+        double kcal = 0;
+        double protein = 0;
+        double carbs = 0;
+        double fat = 0;
+        int known = 0;
+        int unknown = 0;
+        for (Entry entry : matching) {
+            MealPlanner.Meal meal = MealPlanner.findById(entry.mealId);
+            if (meal != null) {
+                kcal += meal.kcal * entry.servings;
+                protein += meal.protein * entry.servings;
+                carbs += meal.carbs * entry.servings;
+                fat += meal.fat * entry.servings;
+                known++;
+            } else {
+                unknown++;
+            }
+        }
+        return new Summary(matching, known, unknown, kcal, protein, carbs, fat);
+    }
+
+    public static final class Summary {
+        public final List<Entry> entries;
+        public final int knownCount;
+        public final int unknownCount;
+        public final double kcal;
+        public final double protein;
+        public final double carbs;
+        public final double fat;
+
+        private Summary(List<Entry> entries, int knownCount, int unknownCount,
+                        double kcal, double protein, double carbs, double fat) {
+            this.entries = entries;
+            this.knownCount = knownCount;
+            this.unknownCount = unknownCount;
+            this.kcal = kcal;
+            this.protein = protein;
+            this.carbs = carbs;
+            this.fat = fat;
+        }
+
+        public boolean isEmpty() {
+            return entries.isEmpty();
+        }
+
+        public boolean isPartial() {
+            return knownCount > 0 && unknownCount > 0;
+        }
+
+        public boolean isUnknownOnly() {
+            return knownCount == 0 && unknownCount > 0;
+        }
+
+        public long roundedKcal() {
+            return Math.round(kcal);
+        }
     }
 
     public static final class Entry {

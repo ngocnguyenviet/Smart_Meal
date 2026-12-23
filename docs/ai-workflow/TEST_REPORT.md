@@ -17,3 +17,14 @@ OpenJDK 21.0.13.1, ANDROID_HOME=$HOME/Android/Sdk, emulator-5572 SmartMealQA API
 | Unknown old-meal ID with 1.25 portions today | FAIL. [Hidden log and zero total](evidence/glassfish-repro2.png). |
 
 Saved original debug APK in ignored .gradle/smartmeal-baseline.apk for same-signature upgrade checks, SHA-256 42d88d1aa598826775eb0474dd3ceff94d569ca01145d39ff1ee3f90bd17c23b. Test-only fixture remains in the stopped isolated AVD. No real patient or account data used.
+
+## M1 initial review · 2cf4d63 + worker diff
+
+- Coordinator build and lint PASS, 0 errors and two baseline warnings, testDebugUnitTest NO-SOURCE.
+- First instrumentation launch before Android user unlock was blocked by direct boot. Retried once fully booted. ADB 17/17 PASS, connectedDebugAndroidTest 17/17 PASS, 0 skipped, XML verified. AGP warned per-test logcat unavailable.
+- adb install -r over original debug with obsolete journal ID and pantry fixture. [Guest journal after rotation](evidence/journal-upgrade.png) shows the missing recipe, date and 1.25 portions without zero kcal. Negative budget fixture now resumes MainActivity.
+- FAIL reporting accuracy for am instrument -w -e class vn.smartmeal.app.MarketChecks#profiles. It ran one test but printed pantry and accounts pass messages too.
+
+## M1-R1 · coordinator recheck
+
+Airplane mode SmartMealQA, boot complete and user unlocked. Build PASS, lint 0 errors, 2 baseline warnings, local unit tests NO-SOURCE. Filtered profiles reported OK (1 test) with no unrelated success messages. Full ADB OK (17 tests) in 29.149 s. Gradle connected suite XML 17 tests, 0 failures/errors/skips. Per-test logcat unavailable to AGP. Includes dates in 1899, extreme LocalDate, mixed entries, malformed storage, auth detach/reattach and logout cancellation.
