@@ -1,0 +1,4 @@
+tensorflow-cpu==2.15.1
+tflite-support==0.4.4
+protobuf==3.20.3
+Pillow==12.3.0

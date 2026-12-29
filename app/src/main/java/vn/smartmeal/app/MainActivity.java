@@ -21,7 +21,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ColorSpace;
+import android.graphics.ImageDecoder;
 import android.graphics.Insets;
+import android.graphics.Matrix;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,6 +43,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import androidx.exifinterface.media.ExifInterface;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -50,10 +55,12 @@ import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.StringJoiner;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import vn.smartmeal.app.MealPlanner.Day;
 import vn.smartmeal.app.MealPlanner.Meal;
 import vn.smartmeal.app.Ui.Symbol;
@@ -64,6 +71,12 @@ public final class MainActivity extends Activity {
     private static final int DEFAULT_TIME = 25;
     private static final int TAKE_PHOTO = 101;
     private static final int PICK_PHOTO = 102;
+    private static final int PHOTO_MAX_EDGE = 1024;
+    private static final int CAMERA_URI_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+    private static final String CAMERA_CACHE = "meal_camera";
+    private static final Pattern CAPTURE_FILENAME =
+            Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.jpg");
     private static final String AUTH = "auth";
     private static final String SETUP = "setup";
     private static final String PROFILE = "profile";
@@ -112,6 +125,14 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private Meal draftMeal;
     private String draftPhoto;
+    private boolean checkedPhotoModel;
+    private MealPhotoModel photoModel;
+    private boolean suggesting;
+    private Object photoRequest;
+    private List<Meal> photoMatches = Collections.emptyList();
+    private String photoSuggestionMessage;
+    private String pendingCapture;
+    private int pendingPhotoRequest;
     private LocalDate draftDate;
     private String draftType = TYPES[1];
     private double servings = 1;
@@ -149,6 +170,8 @@ public final class MainActivity extends Activity {
     }
 
     private void loadSession() {
+        clearPendingCapture();
+        pendingPhotoRequest = 0;
         account = accounts.activeAccount();
         prefs = accounts.preferences();
         profile = UserProfile.read(prefs);
@@ -157,6 +180,7 @@ public final class MainActivity extends Activity {
         recipeFromPantry = false;
         draftMeal = null;
         draftPhoto = null;
+        clearPhotoSuggestions();
         draftType = TYPES[1];
         servings = 1;
         planScreen = new PlanScreen(this, ui);
@@ -195,6 +219,10 @@ public final class MainActivity extends Activity {
         draftDate = parseDate(state.getString("draft_date"), draftDate);
         draftMeal = MealPlanner.findById(state.getString("draft_meal"));
         draftPhoto = state.getString("draft_photo");
+        pendingPhotoRequest = state.getInt("pending_photo_request");
+        if (pendingPhotoRequest == TAKE_PHOTO) {
+            pendingCapture = state.getString("pending_capture");
+        }
         draftType = state.getString("draft_type", TYPES[1]);
         servings = state.getDouble("servings", 1);
     }
@@ -217,8 +245,19 @@ public final class MainActivity extends Activity {
         state.putString("draft_date", draftDate.toString());
         state.putString("draft_meal", draftMeal == null ? null : draftMeal.id);
         state.putString("draft_photo", draftPhoto);
+        state.putInt("pending_photo_request", pendingPhotoRequest);
+        state.putString("pending_capture", pendingCapture);
         state.putString("draft_type", draftType);
         state.putDouble("servings", servings);
+    }
+
+    @Override
+    protected void onDestroy() {
+        clearPhotoSuggestions();
+        if (photoModel != null) {
+            photoModel.close();
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -775,6 +814,7 @@ public final class MainActivity extends Activity {
                 clearDraftPhoto();
                 refresh();
             }));
+            showPhotoSuggestions(photos, preview);
         }
         ui.full(content, photos);
         ui.gap(content, 11);
@@ -829,6 +869,85 @@ public final class MainActivity extends Activity {
         ui.full(content, ui.button("Lưu vào nhật ký", WHITE, GREEN, this::saveEntry));
     }
 
+    private void showPhotoSuggestions(LinearLayout photos, Bitmap preview) {
+        if (!checkedPhotoModel) {
+            checkedPhotoModel = true;
+            try {
+                photoModel = MealPhotoModel.open(this);
+            } catch (IOException | RuntimeException unavailable) {
+                // A demo APK can omit the model until the pilot meets its acceptance criteria.
+            }
+        }
+        if (photoModel == null) {
+            return;
+        }
+
+        ui.gap(photos, 8);
+        TextView button = ui.button(suggesting ? "Đang xem ảnh…" : "Gợi ý món từ ảnh",
+                GREEN, SOFT, () -> suggestFromPhoto(preview));
+        button.setEnabled(!suggesting);
+        ui.full(photos, button);
+        if (photoSuggestionMessage != null) {
+            ui.gap(photos, 6);
+            ui.full(photos, ui.text(photoSuggestionMessage, 14, MUTED, false));
+        }
+        if (!photoMatches.isEmpty()) {
+            ui.gap(photos, 6);
+            ui.full(photos, ui.text("Chọn món đúng rồi kiểm tra khẩu phần.", 14, MUTED, false));
+            for (Meal meal : photoMatches) {
+                ui.gap(photos, 5);
+                ui.full(photos, ui.button(meal.name, INK, BACK, () -> {
+                    applyMealSelection(meal);
+                    refresh();
+                }));
+            }
+        }
+    }
+
+    private void suggestFromPhoto(Bitmap bitmap) {
+        MealPhotoModel model = photoModel;
+        if (suggesting || draftPhoto == null || model == null) {
+            return;
+        }
+        clearPhotoSuggestions();
+        Object request = new Object();
+        photoRequest = request;
+        suggesting = true;
+        refresh();
+        try {
+            model.process(bitmap).addOnCompleteListener(task -> {
+                if (task.isSuccessful()) {
+                    finishPhotoSuggestion(request, model.meals(task.getResult()), null);
+                } else {
+                    finishPhotoSuggestion(request, Collections.emptyList(), "Chưa phân tích được ảnh. Hãy tìm món theo tên.");
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            finishPhotoSuggestion(request, Collections.emptyList(), "Chưa phân tích được ảnh. Hãy tìm món theo tên.");
+        }
+    }
+
+    private void finishPhotoSuggestion(Object request, List<Meal> matches, String problem) {
+        if (photoRequest != request || isFinishing() || isDestroyed()) {
+            return;
+        }
+        suggesting = false;
+        photoRequest = null;
+        photoMatches = matches;
+        photoSuggestionMessage = problem != null ? problem
+                : matches.isEmpty() ? "Chưa nhận ra món này. Hãy tìm món theo tên." : null;
+        if (LOG.equals(page)) {
+            refresh();
+        }
+    }
+
+    private void clearPhotoSuggestions() {
+        photoRequest = null;
+        suggesting = false;
+        photoMatches = Collections.emptyList();
+        photoSuggestionMessage = null;
+    }
+
     private ImageView mealPhoto(Bitmap bitmap, String title) {
         ImageView image = new ImageView(this);
         image.setBackground(ui.surface(SOFT, 12, 0));
@@ -874,8 +993,7 @@ public final class MainActivity extends Activity {
         }
         for (Meal meal : matches) {
             TextView option = ui.button(meal.name + "  ·  ~" + meal.kcal + " kcal", INK, BACK, () -> {
-                draftMeal = meal;
-                servings = 1;
+                applyMealSelection(meal);
                 dialog.dismiss();
                 refresh();
             });
@@ -883,6 +1001,12 @@ public final class MainActivity extends Activity {
             ui.gap(list, 5);
             ui.full(list, option);
         }
+    }
+
+    private void applyMealSelection(Meal meal) {
+        draftMeal = meal;
+        servings = 1;
+        clearPhotoSuggestions();
     }
 
     private void changeServing(double step) {
@@ -906,21 +1030,44 @@ public final class MainActivity extends Activity {
     }
 
     private void takePhoto() {
+        clearPendingCapture();
+        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         try {
-            startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), TAKE_PHOTO);
-        } catch (ActivityNotFoundException unavailable) {
+            File directory = new File(getCacheDir(), CAMERA_CACHE);
+            Files.createDirectories(directory.toPath());
+            File output = new File(directory, UUID.randomUUID() + ".jpg");
+            Files.createFile(output.toPath());
+            pendingCapture = output.getName();
+            Uri destination = captureUri(output);
+            camera.putExtra(MediaStore.EXTRA_OUTPUT, destination);
+            camera.setClipData(ClipData.newRawUri("Ảnh bữa ăn", destination));
+            camera.addFlags(CAMERA_URI_ACCESS);
+        } catch (IOException | IllegalArgumentException | SecurityException unavailable) {
+            clearPendingCapture();
+            // Camera apps can still return a thumbnail when no output URI was supplied.
+            camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        }
+        try {
+            startActivityForResult(camera, TAKE_PHOTO);
+            pendingPhotoRequest = TAKE_PHOTO;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            clearPendingCapture();
+            pendingPhotoRequest = 0;
             message("Thiết bị chưa có ứng dụng camera. Bạn có thể chọn ảnh có sẵn.");
         }
     }
 
     private void choosePhoto() {
+        clearPendingCapture();
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("image/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         try {
             startActivityForResult(intent, PICK_PHOTO);
-        } catch (ActivityNotFoundException unavailable) {
+            pendingPhotoRequest = PICK_PHOTO;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            pendingPhotoRequest = 0;
             message("Thiết bị chưa có ứng dụng chọn ảnh.");
         }
     }
@@ -928,22 +1075,16 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || (request != TAKE_PHOTO && request != PICK_PHOTO)) {
+        if (request != pendingPhotoRequest || (request != TAKE_PHOTO && request != PICK_PHOTO)) {
             return;
         }
-        if (data == null) {
-            message("Chưa lấy được ảnh. Hãy thử lại hoặc chọn ảnh có sẵn.");
-            return;
-        }
+        pendingPhotoRequest = 0;
         try {
-            Bitmap bitmap;
-            if (request == TAKE_PHOTO) {
-                Bundle extras = data.getExtras();
-                Object photo = extras == null ? null : extras.get("data");
-                bitmap = photo instanceof Bitmap ? (Bitmap) photo : null;
-            } else {
-                bitmap = decodeSelectedPhoto(data.getData());
+            if (result != RESULT_OK || !LOG.equals(page)) {
+                return;
             }
+            Bitmap bitmap = request == TAKE_PHOTO ? decodeCapturedPhoto(data)
+                    : decodeSelectedPhoto(data == null ? null : data.getData());
             if (bitmap == null) {
                 message("Chưa đọc được ảnh. Hãy thử ảnh khác.");
                 return;
@@ -952,6 +1093,52 @@ public final class MainActivity extends Activity {
             refresh();
         } catch (IOException | SecurityException | IllegalArgumentException failure) {
             message("Không thể mở hoặc lưu ảnh. Hãy thử lại.");
+        } finally {
+            if (request == TAKE_PHOTO) {
+                clearPendingCapture();
+            }
+        }
+    }
+
+    private Bitmap decodeCapturedPhoto(Intent data) throws IOException {
+        File output = pendingCaptureFile();
+        if (output != null && output.length() > 0) {
+            try {
+                Bitmap fullPhoto = decodeSelectedPhoto(captureUri(output));
+                if (fullPhoto != null) {
+                    return fullPhoto;
+                }
+            } catch (IOException | SecurityException | IllegalArgumentException ignored) {
+                // A camera that did not produce a readable file may still have returned a bitmap.
+            }
+        }
+        if (data == null) {
+            return null;
+        }
+        Bundle extras = data.getExtras();
+        Object thumbnail = extras == null ? null : extras.get("data");
+        return thumbnail instanceof Bitmap ? (Bitmap) thumbnail : decodeSelectedPhoto(data.getData());
+    }
+
+    private Uri captureUri(File file) {
+        return FileProvider.getUriForFile(this, getPackageName() + ".meal_camera", file);
+    }
+
+    private File pendingCaptureFile() {
+        return pendingCapture != null && CAPTURE_FILENAME.matcher(pendingCapture).matches()
+                ? new File(new File(getCacheDir(), CAMERA_CACHE), pendingCapture) : null;
+    }
+
+    private void clearPendingCapture() {
+        File output = pendingCaptureFile();
+        pendingCapture = null;
+        if (output != null) {
+            try {
+                revokeUriPermission(captureUri(output), CAMERA_URI_ACCESS);
+            } catch (IllegalArgumentException | SecurityException ignored) {
+                // The URI may not have been granted if camera setup failed.
+            }
+            output.delete();
         }
     }
 
@@ -960,11 +1147,18 @@ public final class MainActivity extends Activity {
             return null;
         }
         if (Build.VERSION.SDK_INT >= 28) {
-            android.graphics.ImageDecoder.Source source = android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
-            return android.graphics.ImageDecoder.decodeBitmap(source, (decoder, info, ignored) -> {
-                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                decoder.setTargetSampleSize(Math.max(1, (longest + 1023) / 1024));
-                decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+            ImageDecoder.Source source = ImageDecoder.createSource(getContentResolver(), uri);
+            return ImageDecoder.decodeBitmap(source, (decoder, info, ignored) -> {
+                int width = info.getSize().getWidth();
+                int height = info.getSize().getHeight();
+                int longest = Math.max(width, height);
+                if (longest > PHOTO_MAX_EDGE) {
+                    float scale = (float) PHOTO_MAX_EDGE / longest;
+                    decoder.setTargetSize(Math.max(1, Math.round(width * scale)),
+                            Math.max(1, Math.round(height * scale)));
+                }
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
             });
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
@@ -974,17 +1168,43 @@ public final class MainActivity extends Activity {
         }
         options.inJustDecodeBounds = false;
         options.inSampleSize = 1;
-        while (Math.max(options.outHeight, options.outWidth) / options.inSampleSize > 1024) {
+        options.inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB);
+        while (Math.max(options.outHeight, options.outWidth) / options.inSampleSize > PHOTO_MAX_EDGE) {
             options.inSampleSize *= 2;
         }
+        Bitmap image;
         try (InputStream input = getContentResolver().openInputStream(uri)) {
-            return BitmapFactory.decodeStream(input, null, options);
+            image = BitmapFactory.decodeStream(input, null, options);
         }
+        if (image == null) {
+            return null;
+        }
+        Matrix orientation = new Matrix();
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input != null) {
+                ExifInterface exif = new ExifInterface(input);
+                if (exif.isFlipped()) {
+                    orientation.setScale(-1, 1);
+                }
+                orientation.postRotate(exif.getRotationDegrees());
+            }
+        } catch (IOException | SecurityException ignored) {
+            // A decodable image without readable orientation can still be logged.
+        }
+        return orientation.isIdentity() ? image
+                : Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), orientation, true);
     }
 
     private void stagePhoto(Bitmap image) throws IOException {
+        int longest = Math.max(image.getWidth(), image.getHeight());
+        if (longest > PHOTO_MAX_EDGE) {
+            float scale = (float) PHOTO_MAX_EDGE / longest;
+            image = Bitmap.createScaledBitmap(image, Math.max(1, Math.round(image.getWidth() * scale)),
+                    Math.max(1, Math.round(image.getHeight() * scale)), true);
+        }
         File photo = new File(getCacheDir(), UUID.randomUUID() + ".jpg");
         try (FileOutputStream output = new FileOutputStream(photo)) {
+            // Re-encode pixels rather than copying the source EXIF into the journal draft.
             if (!image.compress(Bitmap.CompressFormat.JPEG, 84, output)) {
                 throw new IOException("Could not encode meal photo");
             }
@@ -997,6 +1217,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clearDraftPhoto() {
+        clearPhotoSuggestions();
         if (draftPhoto != null) {
             new File(getCacheDir(), draftPhoto).delete();
             draftPhoto = null;

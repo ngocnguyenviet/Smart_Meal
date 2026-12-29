@@ -10,12 +10,27 @@ android {
         applicationId 'vn.smartmeal.app'
         minSdk 26
         targetSdk 34
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName '0.5.0'
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    androidResources {
+        noCompress += 'tflite'
+    }
+}
+
+// An optional directory containing vision/ pairs is used for internal debug evaluation.
+if (providers.gradleProperty('smartmealVisionAssets').isPresent()) {
+    android.sourceSets.debug.assets.srcDir(file(providers.gradleProperty('smartmealVisionAssets').get()))
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.exifinterface:exifinterface:1.4.1'
+    implementation 'com.google.mlkit:image-labeling-custom:17.0.3'
 }
